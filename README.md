@@ -23,7 +23,8 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 Open http://127.0.0.1:8000. Interactive API documentation is at
-http://127.0.0.1:8000/docs. Run tests with `pytest`.
+http://127.0.0.1:8000/docs. Run tests with `pytest`. GitHub Actions runs the
+test suite on pushes and pull requests using Python 3.10, 3.11, and 3.12.
 
 The 3Dmol.js viewer and fonts load from external providers, so the interactive
 viewer requires internet access. If the viewer cannot load, the descriptor
