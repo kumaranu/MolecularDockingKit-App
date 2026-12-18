@@ -15,7 +15,7 @@ from rdkit import Chem, rdBase
 from rdkit.Chem import AllChem, DataStructs, Draw
 
 from MolecularDockingKit.drug_properties import calculate_drug_properties
-from app import jobs
+from app import benchmark_cases, jobs, targets
 
 ROOT = Path(__file__).resolve().parent.parent
 app = FastAPI(title="Molecular Investigation Demo", version="0.1.0")
@@ -37,6 +37,7 @@ class Compound(BaseModel):
 class AnalysisRequest(BaseModel):
     compounds: Annotated[list[Compound], Field(min_length=1, max_length=8)]
     similarity: bool = True
+    target_id: str = "3sxr"
 
 
 class DockingRequest(BaseModel):
@@ -45,6 +46,7 @@ class DockingRequest(BaseModel):
 
 class ProjectRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
+    target_id: str = "3sxr"
 
 
 class ProjectCompounds(BaseModel):
@@ -79,6 +81,56 @@ def docking_availability() -> dict:
     return {"enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1"}
 
 
+@app.get("/api/benchmark-cases")
+def benchmark_case_catalog() -> list[dict[str, str]]:
+    return benchmark_cases.list_cases()
+
+
+@app.get("/api/targets")
+def target_catalog() -> list[dict[str, str]]:
+    return targets.list_targets()
+
+
+@app.get("/api/targets/{target_id}/input/{kind}")
+def target_input(target_id: str, kind: str) -> FileResponse:
+    require_local_jobs()
+    if targets.get_target(target_id) is None:
+        raise HTTPException(404, "Target not found.")
+    if target_id == targets.DEFAULT_TARGET and kind == "receptor":
+        return FileResponse(ROOT / "static" / "3sxr.pdb", media_type="text/plain")
+    filenames = {"receptor": "receptor.pdb", "ligand": "reference.sdf" if target_id == "aa2ar" else "crystal_ligand.mol2"}
+    if target_id == targets.DEFAULT_TARGET or kind not in filenames:
+        raise HTTPException(404, "Target input not available.")
+    try:
+        path = targets.benchmark_input(target_id, filenames[kind])
+    except (OSError, ValueError) as exc:
+        raise HTTPException(502, f"Could not load benchmark input: {exc}") from exc
+    return FileResponse(path, media_type="text/plain")
+
+
+@app.get("/api/targets/{target_id}/example-compounds")
+def target_example_compounds(target_id: str) -> dict:
+    require_local_jobs()
+    if target_id == targets.DEFAULT_TARGET:
+        return {"compounds": EXAMPLE, "source": "Bundled example compounds"}
+    if targets.get_target(target_id) is None:
+        raise HTTPException(404, "Target not found.")
+    try:
+        text = targets.benchmark_input(target_id, "actives_final.ism").read_text(encoding="utf-8")
+    except (OSError, ValueError, UnicodeError) as exc:
+        raise HTTPException(502, f"Could not load benchmark compounds: {exc}") from exc
+    compounds = []
+    for line in text.splitlines()[:4]:
+        fields = line.split()
+        if len(fields) < 2:
+            raise HTTPException(502, "Benchmark compound list contains a malformed row.")
+        name = fields[2] if len(fields) > 2 else f"DUD-E {fields[1]}"
+        compounds.append(validate_docking_compound(Compound(name=name, smiles=fields[0])))
+    if not compounds:
+        raise HTTPException(502, "Benchmark compound list is empty.")
+    return {"compounds": compounds, "source": f"DUD-E {target_id} actives; first four rows"}
+
+
 @app.get("/api/projects")
 def projects_list() -> list[dict]:
     require_local_jobs()
@@ -91,7 +143,9 @@ def projects_create(request: ProjectRequest) -> dict:
     name = request.name.strip()
     if not name or not name.isprintable():
         raise HTTPException(422, "A printable project name is required.")
-    return jobs.create_project(name)
+    if targets.get_target(request.target_id) is None:
+        raise HTTPException(422, "Select a known target.")
+    return jobs.create_project(name, request.target_id)
 
 
 @app.get("/api/projects/{project_id}")
@@ -164,8 +218,27 @@ def docking_job(job_id: str) -> dict:
     return job
 
 
+@app.get("/api/docking/jobs/{job_id}/receptor")
+def docking_job_receptor(job_id: str) -> FileResponse:
+    require_local_jobs()
+    job = jobs.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Job not found.")
+    if job["target_id"] == targets.DEFAULT_TARGET:
+        return FileResponse(ROOT / "static" / "3sxr.pdb", media_type="text/plain")
+    if len(job_id) != 32 or any(ch not in "0123456789abcdef" for ch in job_id):
+        raise HTTPException(404, "Job receptor not available.")
+    path = jobs.data_dir() / "jobs" / job_id / "source-receptor.pdb"
+    if not path.is_file():
+        raise HTTPException(404, "Job receptor not available.")
+    return FileResponse(path, media_type="text/plain")
+
+
 @app.post("/api/analysis")
 def analyze(request: AnalysisRequest) -> dict:
+    target = targets.get_target(request.target_id)
+    if target is None:
+        raise HTTPException(422, "Select a known target.")
     molecules = []
     for index, compound in enumerate(request.compounds, start=1):
         if not compound.name.strip() or not compound.smiles.strip():
@@ -209,7 +282,7 @@ def analyze(request: AnalysisRequest) -> dict:
     return {
         "status": "completed",
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "target": "BMX kinase, PDB 3SXR (reference only; no docking performed)",
+        "target": f"{target['name']}, PDB {target['pdb']} (reference only; no docking performed)",
         "settings": {
             "descriptors": "RDKit / MolecularDockingKit",
             "lipinski_pass": "at most one violation",

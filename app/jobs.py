@@ -9,6 +9,8 @@ import uuid
 from contextlib import closing
 from pathlib import Path
 
+from app import benchmark_cases
+
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PROJECT_ID = "default"
 MAX_QUEUED_JOBS = 8
@@ -41,6 +43,11 @@ def connect() -> sqlite3.Connection:
         db.execute("ALTER TABLE jobs ADD COLUMN project_id TEXT")
     if "batch_id" not in columns:
         db.execute("ALTER TABLE jobs ADD COLUMN batch_id TEXT")
+    if "target_id" not in columns:
+        db.execute("ALTER TABLE jobs ADD COLUMN target_id TEXT NOT NULL DEFAULT '3sxr'")
+    project_columns = {row["name"] for row in db.execute("PRAGMA table_info(projects)")}
+    if "target_id" not in project_columns:
+        db.execute("ALTER TABLE projects ADD COLUMN target_id TEXT NOT NULL DEFAULT '3sxr'")
     db.execute(
         "INSERT OR IGNORE INTO projects (id, name) VALUES (?, ?)",
         (DEFAULT_PROJECT_ID, "Example investigation"),
@@ -49,16 +56,21 @@ def connect() -> sqlite3.Connection:
         "UPDATE jobs SET project_id = ? WHERE project_id IS NULL",
         (DEFAULT_PROJECT_ID,),
     )
+    db.executemany(
+        "INSERT OR IGNORE INTO projects (id, name, compounds, target_id) VALUES (?, ?, ?, ?)",
+        [(f"benchmark-{case['id']}", f"Benchmark: {case['name']}", "[]", case["id"])
+         for case in benchmark_cases.CASES],
+    )
     db.commit()
     return db
 
 
-def create_project(name: str) -> dict:
+def create_project(name: str, target_id: str = "3sxr") -> dict:
     project_id = uuid.uuid4().hex
     with closing(connect()) as db, db:
         db.execute(
-            "INSERT INTO projects (id, name, compounds) VALUES (?, ?, ?)",
-            (project_id, name, "[]"),
+            "INSERT INTO projects (id, name, compounds, target_id) VALUES (?, ?, ?, ?)",
+            (project_id, name, "[]", target_id),
         )
     project = get_project(project_id)
     if project is None:
@@ -79,7 +91,7 @@ def get_project(project_id: str) -> dict | None:
 def list_projects() -> list[dict]:
     with closing(connect()) as db, db:
         return [dict(row) for row in db.execute(
-            "SELECT id, name, created_at FROM projects ORDER BY rowid"
+            "SELECT id, name, created_at, target_id FROM projects ORDER BY rowid"
         )]
 
 
@@ -99,7 +111,8 @@ def create_jobs(
     job_ids = [uuid.uuid4().hex for _ in compounds]
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
-        if db.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone() is None:
+        project = db.execute("SELECT target_id FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if project is None:
             raise LookupError("Project not found.")
         count = db.execute(
             "SELECT count(*) FROM jobs WHERE status IN ('queued', 'running')"
@@ -112,8 +125,8 @@ def create_jobs(
                 (json.dumps(compounds), project_id),
             )
         db.executemany(
-            "INSERT INTO jobs (id, name, smiles, status, project_id, batch_id) VALUES (?, ?, ?, 'queued', ?, ?)",
-            [(job_id, compound["name"], compound["smiles"], project_id, batch_id)
+            "INSERT INTO jobs (id, name, smiles, status, project_id, batch_id, target_id) VALUES (?, ?, ?, 'queued', ?, ?, ?)",
+            [(job_id, compound["name"], compound["smiles"], project_id, batch_id, project["target_id"])
              for job_id, compound in zip(job_ids, compounds)],
         )
     return batch_id, job_ids

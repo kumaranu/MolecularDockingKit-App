@@ -44,6 +44,18 @@ def test_example_page_and_reference_structure_are_served():
     assert "1N1" in pdb.text
 
 
+def test_benchmark_catalog_is_public_and_does_not_claim_results(monkeypatch):
+    monkeypatch.delenv("MDK_ENABLE_LOCAL_JOBS", raising=False)
+    response = client.get("/api/benchmark-cases")
+    assert response.status_code == 200
+    cases = response.json()
+    assert len(cases) == 8
+    assert len({case["id"] for case in cases}) == 8
+    assert all(case["status"] == "not_tested" for case in cases)
+    assert all(case["active_compounds_url"].endswith("/actives_final.ism") for case in cases)
+    assert all(case["decoys_url"].endswith("/decoys_final.ism") for case in cases)
+
+
 def test_local_docking_requires_opt_in_and_tracks_job(monkeypatch, tmp_path):
     monkeypatch.delenv("MDK_ENABLE_LOCAL_JOBS", raising=False)
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
@@ -140,3 +152,56 @@ def test_old_jobs_are_preserved_in_default_project(monkeypatch, tmp_path):
         assert response.json()[0]["id"] == "old-job"
         assert response.json()[0]["score"] == -3.2
     assert client.get("/api/docking/jobs/old-job").json()["project_id"] == "default"
+    assert client.get("/api/docking/jobs/old-job").json()["target_id"] == "3sxr"
+
+
+def test_target_projects_and_jobs_keep_their_target(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    projects = client.get("/api/projects").json()
+    assert next(item for item in projects if item["id"] == "benchmark-egfr")["target_id"] == "egfr"
+    response = client.post("/api/projects", json={"name": "EGFR", "target_id": "egfr"})
+    assert response.status_code == 201
+    project_id = response.json()["id"]
+    assert response.json()["target_id"] == "egfr"
+    assert client.post("/api/projects", json={"name": "bad", "target_id": "../../bad"}).status_code == 422
+    batch = client.post(f"/api/projects/{project_id}/docking/jobs", json={
+        "compounds": [{"name": "ethanol", "smiles": "CCO"}],
+    }).json()
+    job = jobs.claim_job()
+    assert job["id"] == batch["job_ids"][0]
+    assert job["target_id"] == "egfr"
+    assert client.get(f"/api/docking/jobs/{job['id']}").json()["target_id"] == "egfr"
+    assert client.get(f"/api/docking/jobs/{job['id']}/receptor").status_code == 404
+
+
+def test_target_example_compounds_use_the_selected_source(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    compounds = tmp_path / "actives.ism"
+    compounds.write_text("CCO 123 CHEMBL123\nCCC 456 CHEMBL456\n", encoding="utf-8")
+    requested = []
+
+    def input_file(target_id, filename):
+        requested.append((target_id, filename))
+        return compounds
+
+    monkeypatch.setattr("app.targets.benchmark_input", input_file)
+    response = client.get("/api/targets/egfr/example-compounds")
+    assert response.status_code == 200
+    assert response.json()["compounds"] == [
+        {"name": "CHEMBL123", "smiles": "CCO"},
+        {"name": "CHEMBL456", "smiles": "CCC"},
+    ]
+    assert requested == [("egfr", "actives_final.ism")]
+    assert client.get("/api/targets/not-a-target/example-compounds").status_code == 404
+
+
+def test_analysis_reports_selected_reference_target():
+    response = client.post("/api/analysis", json={
+        "compounds": [{"name": "ethanol", "smiles": "CCO"}], "target_id": "egfr",
+    })
+    assert response.status_code == 200
+    assert "EGFR" in response.json()["target"]
+    assert client.post("/api/analysis", json={
+        "compounds": [{"name": "ethanol", "smiles": "CCO"}], "target_id": "missing",
+    }).status_code == 422
