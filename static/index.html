@@ -17,7 +17,7 @@
   <main>
     <div class="page-heading">
       <div><div class="eyebrow">WORKSPACE <span>/</span> LOCAL PROJECTS</div><h1>Compound investigation</h1><p>Organize compound sets and review experimental docking jobs.</p></div>
-      <a class="source-link" href="https://www.rcsb.org/structure/3SXR" target="_blank" rel="noopener noreferrer">View PDB entry ↗</a>
+      <a id="target-source" class="source-link" href="https://www.rcsb.org/structure/3SXR" target="_blank" rel="noopener noreferrer">View PDB entry ↗</a>
     </div>
     <div class="notice"><strong>Research demo.</strong> Compound comparison calculates descriptors and structural similarity. Optional docking is experimental and unvalidated. Neither predicts clinical outcomes. Do not enter confidential data.</div>
     <div class="layout">
@@ -29,18 +29,26 @@
             <select id="project-select" disabled aria-label="Current project"></select>
             <label for="new-project">NEW PROJECT NAME</label>
             <div class="project-create"><input id="new-project" type="text" maxlength="80" placeholder="e.g. Kinase investigation" disabled><button id="create-project" class="secondary-button" type="button" disabled>Create project</button></div>
+            <label for="new-target">NEW PROJECT TARGET</label>
+            <select id="new-target" disabled></select>
           </div>
           <div id="project-status" role="status" aria-live="polite">Checking local workspace…</div>
         </article>
+        <article class="card results-card">
+          <div class="section-header"><div><div class="overline">BENCHMARK CATALOG</div><h2>Eight diverse test cases</h2><p>Public datasets for future docking validation across different protein classes.</p></div><span class="tag">NOT TESTED</span></div>
+          <div class="notice"><strong>Experimental cases.</strong> Select a benchmark project to load its target. Structures and examples download on demand. Carbonic anhydrase II docking is blocked pending zinc-specific preparation. Other preparation can fail; protocols are not validated. Decoys are not proven inactive.</div>
+          <div id="benchmark-status" role="status">Loading benchmark cases…</div>
+          <div class="table-wrap"><table class="benchmark-table"><thead><tr><th>CLASS</th><th>TARGET</th><th>STRUCTURE</th><th>SOURCE DATA</th><th>STATUS</th></tr></thead><tbody id="benchmark-cases"></tbody></table></div>
+        </article>
         <article class="card target-card">
-          <div class="section-header"><div><div class="overline">01 &nbsp; REFERENCE TARGET</div><h2>BMX kinase <span class="muted">/</span> 3SXR</h2></div><span class="tag">EXPERIMENTAL STRUCTURE</span></div>
+          <div class="section-header"><div><div class="overline">01 &nbsp; REFERENCE TARGET</div><h2 id="target-title">BMX kinase / 3SXR</h2></div><span class="tag">EXPERIMENTAL STRUCTURE</span></div>
           <div class="target-layout">
-            <div class="viewer-wrap"><div id="viewer" aria-label="Interactive 3D view of experimental BMX kinase structure"></div><div id="viewer-status" class="viewer-status">Loading 3D reference structure…</div><span class="viewer-label">DRAG TO ROTATE &nbsp; · &nbsp; SCROLL TO ZOOM</span></div>
-            <div class="target-details"><p class="target-intro">Explore an experimental structure of BMX kinase with its co-crystallized ligand.</p><dl><div><dt>Source</dt><dd>RCSB PDB · 3SXR</dd></div><div><dt>Ligand shown</dt><dd>Dasatinib · 1N1</dd></div><div><dt>Visualization</dt><dd>Protein cartoon + ligand sticks</dd></div></dl><div class="reference-note">This is the experimental reference structure, not a predicted docking pose.</div></div>
+            <div class="viewer-wrap"><div id="viewer" aria-label="Interactive 3D view of the selected reference target"></div><div id="viewer-status" class="viewer-status">Loading 3D reference structure…</div><span class="viewer-label">DRAG TO ROTATE &nbsp; · &nbsp; SCROLL TO ZOOM</span></div>
+            <div class="target-details"><p class="target-intro">Explore the selected target and reference ligand.</p><dl><div><dt>Source</dt><dd id="target-reference">RCSB PDB · 3SXR</dd></div><div><dt>Ligand shown</dt><dd id="target-ligand">Dasatinib · 1N1</dd></div><div><dt>Visualization</dt><dd>Protein cartoon + ligand sticks</dd></div></dl><div class="reference-note">This is the reference structure, not a predicted docking pose.</div></div>
           </div>
         </article>
         <article class="card analysis-card">
-          <div class="section-header"><div><div class="overline">02 &nbsp; COMPOUND SET</div><h2>Compare compounds</h2><p>Enter one compound per line: name, then SMILES separated by a tab or comma.</p></div><button id="load-example" class="text-button" type="button">Reset example ↺</button></div>
+          <div class="section-header"><div><div class="overline">02 &nbsp; COMPOUND SET</div><h2>Compare compounds</h2><p>Enter one compound per line: name, then SMILES separated by a tab or comma.</p></div><button id="load-example" class="text-button" type="button">Load target examples ↺</button></div>
           <label for="compounds">COMPOUNDS <span>Up to 8 · 150 atoms each</span></label>
           <textarea id="compounds" spellcheck="false" rows="6"></textarea>
           <div class="compound-actions"><label for="compound-file" class="file-label">Import CSV / TSV / text</label><input id="compound-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"><button id="save-compounds" class="secondary-button" type="button" disabled>Save to project</button></div>
@@ -48,7 +56,7 @@
           <div id="run-status" role="status" aria-live="polite">Ready to analyze the example set.</div>
         </article>
         <article class="card analysis-card">
-          <div class="section-header"><div><div class="overline">03 &nbsp; EXPERIMENTAL DOCKING</div><h2>Run a local docking batch</h2><p>Dock each listed compound into the 3SXR reference site using a local worker.</p></div><span class="tag">UNVALIDATED</span></div>
+          <div class="section-header"><div><div class="overline">03 &nbsp; EXPERIMENTAL DOCKING</div><h2>Run a local docking batch</h2><p>Dock each listed compound into the selected reference site using a local worker.</p></div><span class="tag">UNVALIDATED</span></div>
           <p class="target-intro">Each compound gets one exploratory rDock run, not a validated screening protocol. The local worker must be running; do not use confidential data.</p>
           <div class="analysis-footer"><span id="docking-availability" class="target-intro">Checking local worker setup…</span><button id="dock" class="primary-button" type="button" disabled>Submit docking batch →</button></div>
           <div id="docking-status" role="status" aria-live="polite"></div>
@@ -72,12 +80,12 @@
         </article>
       </section>
       <aside>
-        <div class="card side-card"><div class="overline">PROJECT OVERVIEW</div><h3 id="project-title">Example investigation</h3><p>Local workspace with a fixed experimental reference target.</p><div class="side-divider"></div><div class="side-row"><span>Target</span><strong>BMX kinase</strong></div><div class="side-row"><span>Reference</span><strong>3SXR</strong></div><div class="side-row"><span>Analysis</span><strong>RDKit / rDock</strong></div><div class="side-row"><span>Data</span><strong>Stored locally</strong></div></div>
+        <div class="card side-card"><div class="overline">PROJECT OVERVIEW</div><h3 id="project-title">Example investigation</h3><p>Local workspace with an experimental reference target.</p><div class="side-divider"></div><div class="side-row"><span>Target</span><strong id="overview-target">BMX kinase</strong></div><div class="side-row"><span>Reference</span><strong id="overview-reference">3SXR</strong></div><div class="side-row"><span>Analysis</span><strong>RDKit / rDock</strong></div><div class="side-row"><span>Data</span><strong>Stored locally</strong></div></div>
         <div class="card side-card"><div class="overline">WORKFLOW</div><ol class="steps"><li class="active"><span>1</span><div><strong>Inspect target</strong><small>Explore the reference structure</small></div></li><li class="active"><span>2</span><div><strong>Compare compounds</strong><small>Calculate molecular descriptors</small></div></li><li><span>3</span><div><strong>Local docking</strong><small>Optional · experimental</small></div></li></ol></div>
         <div class="help-card"><span>✦</span><div><strong>Interpret with care</strong><p>Properties and similarity are screening aids, not evidence of binding, safety, or efficacy.</p></div></div>
       </aside>
     </div>
-    <footer>RESEARCH DEMONSTRATION <span>·</span> NOT FOR CLINICAL USE <span>·</span> RCSB PDB 3SXR <span>·</span> POWERED BY RDKIT</footer>
+    <footer>RESEARCH DEMONSTRATION <span>·</span> NOT FOR CLINICAL USE <span>·</span> POWERED BY RDKIT</footer>
   </main>
 </body>
 </html>

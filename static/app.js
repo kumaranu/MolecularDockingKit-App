@@ -10,6 +10,8 @@ let selectedJobState = null;
 let projectDirty = false;
 let historyLoading = null;
 let workspaceEnabled = false;
+let currentTargetId = "3sxr";
+let targetCatalog = [];
 
 async function requestJson(url, options) {
   const response = await fetch(url, options);
@@ -34,6 +36,25 @@ function resetExample() {
   byId("run-status").textContent = "Ready to analyze the example set.";
   lastResult = null;
   markProjectDirty();
+}
+
+async function loadTargetExamples() {
+  if (projectDirty && !confirm("Replace unsaved compound changes?")) return;
+  if (currentTargetId === "3sxr") {
+    resetExample();
+    return;
+  }
+  try {
+    setProjectBusy(true);
+    const data = await requestJson(`/api/targets/${currentTargetId}/example-compounds`);
+    byId("compounds").value = data.compounds.map((c) => `${c.name}\t${c.smiles}`).join("\n");
+    markProjectDirty();
+    byId("run-status").textContent = `Loaded ${data.compounds.length} compounds from ${data.source}. Save them to the project.`;
+  } catch (error) {
+    byId("run-status").textContent = `Could not load target examples: ${error.message}`;
+  } finally {
+    setProjectBusy(false);
+  }
 }
 
 function readCompounds(allowEmpty = false) {
@@ -105,6 +126,50 @@ function cell(row, value, className = "") {
   return td;
 }
 
+async function loadBenchmarkCases() {
+  try {
+    const cases = await requestJson("/api/benchmark-cases");
+    const body = byId("benchmark-cases");
+    body.replaceChildren();
+    for (const item of cases) {
+      const row = document.createElement("tr");
+      cell(row, item.category);
+      cell(row, item.name);
+      const structureCell = cell(row, "");
+      const structure = document.createElement("a");
+      structure.href = item.structure_url;
+      structure.target = "_blank";
+      structure.rel = "noopener noreferrer";
+      structure.textContent = item.pdb;
+      structureCell.appendChild(structure);
+      const sourceCell = cell(row, "");
+      for (const [label, url] of [["Dataset", item.dataset_url], ["Actives", item.active_compounds_url], ["Decoys", item.decoys_url]]) {
+        const link = document.createElement("a");
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = label;
+        sourceCell.appendChild(link);
+      }
+      const state = cell(row, "Not validated ");
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "text-button";
+      open.textContent = "Open project";
+      open.disabled = !workspaceEnabled;
+      open.addEventListener("click", () => {
+        byId("project-select").value = `benchmark-${item.id}`;
+        byId("project-select").dispatchEvent(new Event("change"));
+      });
+      state.appendChild(open);
+      body.appendChild(row);
+    }
+    byId("benchmark-status").textContent = `${cases.length} target projects · no validated benchmark results yet.`;
+  } catch (error) {
+    byId("benchmark-status").textContent = `Could not load benchmark cases: ${error.message}`;
+  }
+}
+
 function showResults(data) {
   const body = byId("results");
   body.replaceChildren();
@@ -142,7 +207,7 @@ async function runAnalysis() {
     const response = await fetch("/api/analysis", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ compounds, similarity: byId("similarity").checked }),
+      body: JSON.stringify({ compounds, similarity: byId("similarity").checked, target_id: currentTargetId }),
     });
     const data = await response.json();
     if (!response.ok) {
@@ -173,12 +238,12 @@ function downloadJson(data, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function showDockingPose(pose, jobId, projectId) {
+async function showDockingPose(pose, jobId, projectId, targetId) {
   const status = byId("pose-status");
   status.hidden = false;
   try {
     if (!window.$3Dmol) throw new Error("3D viewer library could not be loaded.");
-    const response = await fetch("/static/3sxr.pdb");
+    const response = await fetch(`/api/docking/jobs/${jobId}/receptor`);
     if (!response.ok) throw new Error("Reference structure could not be loaded.");
     const pdb = await response.text();
     if (jobId !== selectedJobId || projectId !== currentProjectId) return;
@@ -187,9 +252,10 @@ async function showDockingPose(pose, jobId, projectId) {
     viewer.addModel(pdb, "pdb");
     viewer.addModel(pose, "sdf");
     viewer.setStyle({}, {});
-    viewer.setStyle({ model: 0, chain: "A", hetflag: false }, { cartoon: { color: "spectrum" } });
+    const protein = targetId === "3sxr" ? { model: 0, chain: "A", hetflag: false } : { model: 0, hetflag: false };
+    viewer.setStyle(protein, { cartoon: { color: "spectrum" } });
     viewer.setStyle({ model: 1 }, { stick: { colorscheme: "orangeCarbon", radius: 0.22 } });
-    viewer.zoomTo({ chain: "A", hetflag: false });
+    viewer.zoomTo(protein);
     viewer.render();
     status.hidden = true;
   } catch (error) {
@@ -203,7 +269,7 @@ function setProjectBusy(busy) {
   for (const id of ["compounds", "compound-file", "load-example"]) {
     byId(id).disabled = busy;
   }
-  for (const id of ["project-select", "new-project", "create-project"]) {
+  for (const id of ["project-select", "new-project", "new-target", "create-project"]) {
     byId(id).disabled = busy || !workspaceEnabled;
   }
   for (const id of ["save-compounds", "dock"]) {
@@ -236,8 +302,10 @@ async function loadProject(projectId, jobId = null) {
   try {
     const project = await requestJson(`/api/projects/${projectId}`);
     currentProjectId = project.id;
+    currentTargetId = project.target_id;
     byId("project-select").value = project.id;
     byId("project-title").textContent = project.name;
+    updateTarget();
     const compounds = project.compounds === null ? exampleCompounds : project.compounds;
     byId("compounds").value = compounds.map((c) => `${c.name}\t${c.smiles}`).join("\n");
     projectDirty = false;
@@ -263,7 +331,7 @@ async function createProject() {
     if (!name) throw new Error("Enter a project name.");
     setProjectBusy(true);
     const project = await requestJson("/api/projects", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, target_id: byId("new-target").value }),
     });
     await loadProjects(project.id);
     await loadProject(project.id);
@@ -307,8 +375,14 @@ async function showJob(jobId) {
     if (job.status === "completed") {
       lastDockingResult = job;
       byId("docking-summary").textContent = `${job.result.name} · rDock score ${job.result.score.toFixed(3)} · 1 docking run`;
+      if (job.result.redocking) {
+        byId("docking-summary").textContent += ` · reference-pose heavy-atom RMSD ${job.result.redocking.heavy_atom_rmsd_angstrom.toFixed(2)} Å (not blind)`;
+      }
+      if (job.result.warnings?.length) {
+        byId("docking-status").textContent += ` · Engine warnings: ${job.result.warnings.join("; ")}`;
+      }
       byId("docking-result").hidden = false;
-      await showDockingPose(job.result.pose_sdf, jobId, projectId);
+      await showDockingPose(job.result.pose_sdf, jobId, projectId, job.target_id);
     }
   } catch (error) {
     if (projectId === currentProjectId && jobId === selectedJobId) {
@@ -375,28 +449,63 @@ async function runDocking() {
   }
 }
 
-async function initViewer() {
+function updateTarget() {
+  const target = targetCatalog.find((item) => item.id === currentTargetId);
+  if (!target) throw new Error("The project target is unavailable.");
+  byId("target-title").textContent = `${target.name} / ${target.pdb}`;
+  byId("target-reference").textContent = `${currentTargetId === "3sxr" ? "RCSB PDB" : "DUD-E / RCSB PDB"} · ${target.pdb}`;
+  byId("target-ligand").textContent = currentTargetId === "3sxr" ? "Dasatinib · 1N1" : currentTargetId === "aa2ar" ? "RCSB 3EML · ZMA" : "DUD-E crystal ligand";
+  byId("overview-target").textContent = target.name;
+  byId("overview-reference").textContent = target.pdb;
+  byId("target-source").href = target.structure_url;
+  initViewer(currentTargetId);
+}
+
+async function initViewer(targetId) {
   const status = byId("viewer-status");
+  status.hidden = false;
+  status.textContent = "Loading 3D reference structure…";
+  byId("viewer").replaceChildren();
   try {
     if (!window.$3Dmol) throw new Error("3D viewer library could not be loaded.");
-    const response = await fetch("/static/3sxr.pdb");
+    const url = targetId === "3sxr" ? "/static/3sxr.pdb" : `/api/targets/${targetId}/input/receptor`;
+    const response = await fetch(url);
     if (!response.ok) throw new Error("Reference structure could not be loaded.");
     const pdb = await response.text();
+    let ligand = null;
+    if (targetId !== "3sxr") {
+      const reference = await fetch(`/api/targets/${targetId}/input/ligand`);
+      if (!reference.ok) throw new Error("Reference ligand could not be loaded.");
+      ligand = await reference.text();
+    }
+    if (targetId !== currentTargetId) return;
     const viewer = $3Dmol.createViewer(byId("viewer"), { backgroundColor: "#f0f5f6" });
     viewer.addModel(pdb, "pdb");
+    if (ligand) viewer.addModel(ligand, targetId === "aa2ar" ? "sdf" : "mol2");
     viewer.setStyle({}, {});
-    viewer.setStyle({ hetflag: false }, { cartoon: { color: "spectrum" } });
-    viewer.setStyle({ resn: "1N1" }, { stick: { colorscheme: "orangeCarbon", radius: 0.22 } });
-    viewer.zoomTo({ hetflag: false });
+    viewer.setStyle({ model: 0, hetflag: false }, { cartoon: { color: "spectrum" } });
+    viewer.setStyle(targetId === "3sxr" ? { resn: "1N1" } : { model: 1 }, { stick: { colorscheme: "orangeCarbon", radius: 0.22 } });
+    viewer.zoomTo({ model: 0, hetflag: false });
     viewer.render();
     status.hidden = true;
   } catch (error) {
-    status.textContent = `${error.message} You can still run the compound comparison.`;
+    if (targetId === currentTargetId) status.textContent = `${error.message} You can still run the compound comparison.`;
   }
 }
 
 async function initialize() {
   byId("run").disabled = true;
+  try {
+    targetCatalog = await requestJson("/api/targets");
+    for (const target of targetCatalog) {
+      const option = document.createElement("option");
+      option.value = target.id;
+      option.textContent = `${target.name} (${target.pdb})`;
+      byId("new-target").appendChild(option);
+    }
+  } catch (error) {
+    byId("project-status").textContent = `Could not load targets: ${error.message}`;
+  }
   try {
     const response = await fetch("/api/example");
     if (!response.ok) throw new Error("Could not load the example.");
@@ -433,10 +542,11 @@ async function initialize() {
     byId("docking-availability").textContent = error.message;
     byId("project-status").textContent = `Could not load workspace: ${error.message}`;
   }
-  initViewer();
+  if (!currentProjectId && targetCatalog.length) updateTarget();
+  loadBenchmarkCases();
 }
 
-byId("load-example").addEventListener("click", resetExample);
+byId("load-example").addEventListener("click", loadTargetExamples);
 byId("run").addEventListener("click", runAnalysis);
 byId("download").addEventListener("click", downloadResult);
 byId("dock").addEventListener("click", runDocking);
