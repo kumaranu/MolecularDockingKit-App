@@ -4,11 +4,12 @@ A research-only compound-comparison demo with a FastAPI endpoint and a small
 web interface. It shows the experimental BMX kinase structure 3SXR and
 calculates molecular descriptors using MolecularDockingKit and RDKit.
 
-An optional local worker can run an **experimental, unvalidated** docking job
-for one compound against 3SXR. The reference viewer shows the experimental
+An optional local worker can run **experimental, unvalidated** docking jobs
+for up to eight compounds against 3SXR. The reference viewer shows the experimental
 co-crystallized ligand; the separate docking result viewer shows the predicted
-pose. No QSAR model, accounts, or persistent projects are implemented. This
-demo is not for clinical use and must not be used for confidential data.
+pose. Named projects, saved compound lists, and job history are stored locally.
+There is no QSAR model, authentication, or access control. This demo is not for
+clinical use and must not be used for confidential data.
 
 ## Run locally
 
@@ -53,32 +54,49 @@ In a second terminal, in this directory, start the local worker:
 conda run --no-capture-output --prefix "$PWD/.rdock-env" python -m app.worker
 ```
 
-Open the app and submit the first listed compound. The worker must stay
-running until the job finishes. Jobs, logs, prepared structures, and output
+Open the app, select or create a project, and submit its compound list. Each
+compound becomes a separate job; the worker processes them one at a time.
+The worker must stay running until the jobs finish. Jobs, logs, prepared structures, and output
 poses are stored in the local `var/` directory, which is not committed to
-Git. The browser URL retains the latest job ID, so reloading it restores the
-status and result while that database is available. Job files are **not
+Git. Existing jobs are automatically assigned to the default **Example
+investigation** project. The job history shows the latest 100 jobs in the
+selected project; select **View** to inspect a pose or error and export JSON.
+The browser URL retains the selected project and job ID so reloading restores
+them while the database is available. Job files are **not
 automatically deleted**. If the worker stops during a job,
 restarting it marks that job failed; submit it again. The queue is limited to
-five pending or running jobs. This SQLite queue is local to one machine; it
+eight pending or running compound jobs in total. A batch is accepted only if
+all compounds fit; individual jobs can later succeed or fail independently.
+This SQLite queue is local to one machine; it
 is not the secure remote-worker architecture planned for a hosted service.
 
 The worker selects chain A from 3SXR, uses PDBFixer to add hydrogens at pH
 7.4, and uses Open Babel to create the receptor MOL2. It defines the cavity
 around the co-crystallized ligand 1N1 with a 6 Å radius, generates one
 MMFF-optimized input conformer, and runs rDock's standard `dock.prm` protocol
-once. These choices and the single stochastic run are **not validated** and
+once per compound. Jobs in the same batch share the prepared receptor and
+reference ligand; their SHA-256 hashes are included in each result. These
+choices and the single stochastic run are **not validated** and
 must be reviewed by a computational chemist. A score or pose is not a
 measured affinity or evidence of binding, efficacy, or safety. No redocking
 RMSD or prospective benchmark is provided.
 
 ## How to use
 
-The example set is populated automatically. Edit the input using one
-`name<TAB>SMILES` or `name,SMILES` per line and select **Run comparison**.
-The first compound is the similarity reference. Export JSON to save the inputs,
-results, calculation settings, and software versions; results are not stored
-on the server. Inputs are limited to eight molecules and 150 atoms each.
+The default project starts with an example set. Create a project using the
+project controls; enter compounds as one `name<TAB>SMILES` or `name,SMILES`
+per line, then select **Save to project**. You can also import a UTF-8 CSV,
+TSV, or text file of up to 64 KB with two columns, optionally headed
+`name,smiles` (or tab-separated). Quote CSV fields containing commas; multiline
+fields are not supported. Importing changes the editor; save the project to
+keep the list. Submitting a docking batch also saves its compound list.
+
+Select **Run comparison** for descriptors. The first compound is the similarity
+reference. Comparison results are not stored in the project; export JSON to
+keep them. The editor supports up to eight molecules and 150 atoms each;
+docking additionally limits each molecule to 100 atoms and excludes salts and
+mixtures. Only the fixed 3SXR target is currently supported; custom receptors
+and binding sites are not yet implemented.
 
 ## Scientific provenance and limitations
 
