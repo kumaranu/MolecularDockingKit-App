@@ -43,6 +43,18 @@ class DockingRequest(BaseModel):
     compound: Compound
 
 
+class ProjectRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+
+
+class ProjectCompounds(BaseModel):
+    compounds: Annotated[list[Compound], Field(max_length=8)]
+
+
+class DockingBatch(BaseModel):
+    compounds: Annotated[list[Compound], Field(min_length=1, max_length=8)]
+
+
 def require_local_jobs() -> None:
     if os.environ.get("MDK_ENABLE_LOCAL_JOBS") != "1":
         raise HTTPException(503, "Local docking is disabled. See the README for setup.")
@@ -67,18 +79,77 @@ def docking_availability() -> dict:
     return {"enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1"}
 
 
+@app.get("/api/projects")
+def projects_list() -> list[dict]:
+    require_local_jobs()
+    return jobs.list_projects()
+
+
+@app.post("/api/projects", status_code=201)
+def projects_create(request: ProjectRequest) -> dict:
+    require_local_jobs()
+    name = request.name.strip()
+    if not name or not name.isprintable():
+        raise HTTPException(422, "A printable project name is required.")
+    return jobs.create_project(name)
+
+
+@app.get("/api/projects/{project_id}")
+def project_get(project_id: str) -> dict:
+    require_local_jobs()
+    project = jobs.get_project(project_id)
+    if project is None:
+        raise HTTPException(404, "Project not found.")
+    return project
+
+
+@app.put("/api/projects/{project_id}/compounds")
+def project_save_compounds(project_id: str, request: ProjectCompounds) -> dict:
+    require_local_jobs()
+    compounds = [compound.model_dump() for compound in request.compounds]
+    if not jobs.save_compounds(project_id, compounds):
+        raise HTTPException(404, "Project not found.")
+    return {"saved": True}
+
+
+@app.get("/api/projects/{project_id}/jobs")
+def project_jobs(project_id: str) -> list[dict]:
+    require_local_jobs()
+    if jobs.get_project(project_id) is None:
+        raise HTTPException(404, "Project not found.")
+    return jobs.list_jobs(project_id)
+
+
+def validate_docking_compound(compound: Compound) -> dict:
+    name = compound.name.strip()
+    smiles = compound.smiles.strip()
+    mol = Chem.MolFromSmiles(smiles)
+    if not name or not name.isprintable() or mol is None:
+        raise HTTPException(422, f"Compound {name or '(unnamed)'}: a printable name and valid SMILES are required.")
+    if mol.GetNumAtoms() > 100 or len(Chem.GetMolFrags(mol)) != 1:
+        raise HTTPException(422, f"Compound {name}: use one molecule with at most 100 atoms; salts and mixtures are not supported.")
+    return {"name": name, "smiles": smiles}
+
+
+@app.post("/api/projects/{project_id}/docking/jobs", status_code=202)
+def submit_docking_batch(project_id: str, request: DockingBatch) -> dict:
+    require_local_jobs()
+    compounds = [validate_docking_compound(compound) for compound in request.compounds]
+    try:
+        batch_id, job_ids = jobs.create_jobs(project_id, compounds)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(429, str(exc)) from exc
+    return {"batch_id": batch_id, "job_ids": job_ids, "status": "queued"}
+
+
 @app.post("/api/docking/jobs", status_code=202)
 def submit_docking(request: DockingRequest) -> dict:
     require_local_jobs()
-    name = request.compound.name.strip()
-    smiles = request.compound.smiles.strip()
-    mol = Chem.MolFromSmiles(smiles)
-    if not name or not name.isprintable() or mol is None:
-        raise HTTPException(422, "A compound name and valid SMILES are required.")
-    if mol.GetNumAtoms() > 100 or len(Chem.GetMolFrags(mol)) != 1:
-        raise HTTPException(422, "Use one molecule with at most 100 atoms; salts and mixtures are not supported.")
+    compound = validate_docking_compound(request.compound)
     try:
-        job_id = jobs.create_job(name, smiles)
+        job_id = jobs.create_job(compound["name"], compound["smiles"])
     except ValueError as exc:
         raise HTTPException(429, str(exc)) from exc
     return {"id": job_id, "status": "queued"}

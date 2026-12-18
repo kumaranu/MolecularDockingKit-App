@@ -10,6 +10,8 @@ from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_PROJECT_ID = "default"
+MAX_QUEUED_JOBS = 8
 
 
 def data_dir() -> Path:
@@ -20,6 +22,7 @@ def connect() -> sqlite3.Connection:
     data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
     db = sqlite3.connect(data_dir() / "jobs.sqlite3", timeout=30)
     db.row_factory = sqlite3.Row
+    db.execute("BEGIN IMMEDIATE")
     db.execute(
         """CREATE TABLE IF NOT EXISTS jobs (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, smiles TEXT NOT NULL,
@@ -27,24 +30,117 @@ def connect() -> sqlite3.Connection:
             result TEXT, error TEXT
         )"""
     )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS projects (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, compounds TEXT,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )"""
+    )
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+    if "project_id" not in columns:
+        db.execute("ALTER TABLE jobs ADD COLUMN project_id TEXT")
+    if "batch_id" not in columns:
+        db.execute("ALTER TABLE jobs ADD COLUMN batch_id TEXT")
+    db.execute(
+        "INSERT OR IGNORE INTO projects (id, name) VALUES (?, ?)",
+        (DEFAULT_PROJECT_ID, "Example investigation"),
+    )
+    db.execute(
+        "UPDATE jobs SET project_id = ? WHERE project_id IS NULL",
+        (DEFAULT_PROJECT_ID,),
+    )
     db.commit()
     return db
 
 
-def create_job(name: str, smiles: str) -> str:
-    job_id = uuid.uuid4().hex
+def create_project(name: str) -> dict:
+    project_id = uuid.uuid4().hex
+    with closing(connect()) as db, db:
+        db.execute(
+            "INSERT INTO projects (id, name, compounds) VALUES (?, ?, ?)",
+            (project_id, name, "[]"),
+        )
+    project = get_project(project_id)
+    if project is None:
+        raise RuntimeError("The newly created project could not be read.")
+    return project
+
+
+def get_project(project_id: str) -> dict | None:
+    with closing(connect()) as db, db:
+        row = db.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+    if row is None:
+        return None
+    project = dict(row)
+    project["compounds"] = json.loads(project["compounds"]) if project["compounds"] is not None else None
+    return project
+
+
+def list_projects() -> list[dict]:
+    with closing(connect()) as db, db:
+        return [dict(row) for row in db.execute(
+            "SELECT id, name, created_at FROM projects ORDER BY rowid"
+        )]
+
+
+def save_compounds(project_id: str, compounds: list[dict]) -> bool:
+    with closing(connect()) as db, db:
+        result = db.execute(
+            "UPDATE projects SET compounds = ? WHERE id = ?",
+            (json.dumps(compounds), project_id),
+        )
+        return result.rowcount == 1
+
+
+def create_jobs(
+    project_id: str, compounds: list[dict], *, save_input: bool = True
+) -> tuple[str, list[str]]:
+    batch_id = uuid.uuid4().hex
+    job_ids = [uuid.uuid4().hex for _ in compounds]
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
+        if db.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone() is None:
+            raise LookupError("Project not found.")
         count = db.execute(
             "SELECT count(*) FROM jobs WHERE status IN ('queued', 'running')"
         ).fetchone()[0]
-        if count >= 5:
-            raise ValueError("The local queue is full. Wait for a job to finish.")
-        db.execute(
-            "INSERT INTO jobs (id, name, smiles, status) VALUES (?, ?, ?, 'queued')",
-            (job_id, name, smiles),
+        if count + len(compounds) > MAX_QUEUED_JOBS:
+            raise ValueError("Not enough queue space for the entire batch. Wait for jobs to finish.")
+        if save_input:
+            db.execute(
+                "UPDATE projects SET compounds = ? WHERE id = ?",
+                (json.dumps(compounds), project_id),
+            )
+        db.executemany(
+            "INSERT INTO jobs (id, name, smiles, status, project_id, batch_id) VALUES (?, ?, ?, 'queued', ?, ?)",
+            [(job_id, compound["name"], compound["smiles"], project_id, batch_id)
+             for job_id, compound in zip(job_ids, compounds)],
         )
-    return job_id
+    return batch_id, job_ids
+
+
+def create_job(name: str, smiles: str) -> str:
+    _, job_ids = create_jobs(
+        DEFAULT_PROJECT_ID, [{"name": name, "smiles": smiles}], save_input=False
+    )
+    return job_ids[0]
+
+
+def list_jobs(project_id: str) -> list[dict]:
+    with closing(connect()) as db, db:
+        rows = db.execute(
+            """SELECT id, name, status, created_at, result, error, batch_id
+               FROM jobs WHERE project_id = ? ORDER BY rowid DESC LIMIT 100""",
+            (project_id,),
+        ).fetchall()
+    result = []
+    for row in rows:
+        job = dict(row)
+        raw_result = job.pop("result")
+        details = json.loads(raw_result) if raw_result else None
+        job["score"] = details["score"] if details is not None else None
+        result.append(job)
+    return result
 
 
 def get_job(job_id: str) -> dict | None:
