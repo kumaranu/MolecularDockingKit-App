@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import os
 from datetime import datetime, timezone
 from importlib.metadata import version
 from pathlib import Path
@@ -14,6 +15,7 @@ from rdkit import Chem, rdBase
 from rdkit.Chem import AllChem, DataStructs, Draw
 
 from MolecularDockingKit.drug_properties import calculate_drug_properties
+from app import jobs
 
 ROOT = Path(__file__).resolve().parent.parent
 app = FastAPI(title="Molecular Investigation Demo", version="0.1.0")
@@ -37,6 +39,15 @@ class AnalysisRequest(BaseModel):
     similarity: bool = True
 
 
+class DockingRequest(BaseModel):
+    compound: Compound
+
+
+def require_local_jobs() -> None:
+    if os.environ.get("MDK_ENABLE_LOCAL_JOBS") != "1":
+        raise HTTPException(503, "Local docking is disabled. See the README for setup.")
+
+
 @app.get("/", include_in_schema=False)
 def index() -> FileResponse:
     return FileResponse(ROOT / "static" / "index.html")
@@ -49,6 +60,37 @@ def example() -> dict:
         "target_url": "https://www.rcsb.org/structure/3SXR",
         "compounds": EXAMPLE,
     }
+
+
+@app.get("/api/docking")
+def docking_availability() -> dict:
+    return {"enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1"}
+
+
+@app.post("/api/docking/jobs", status_code=202)
+def submit_docking(request: DockingRequest) -> dict:
+    require_local_jobs()
+    name = request.compound.name.strip()
+    smiles = request.compound.smiles.strip()
+    mol = Chem.MolFromSmiles(smiles)
+    if not name or not name.isprintable() or mol is None:
+        raise HTTPException(422, "A compound name and valid SMILES are required.")
+    if mol.GetNumAtoms() > 100 or len(Chem.GetMolFrags(mol)) != 1:
+        raise HTTPException(422, "Use one molecule with at most 100 atoms; salts and mixtures are not supported.")
+    try:
+        job_id = jobs.create_job(name, smiles)
+    except ValueError as exc:
+        raise HTTPException(429, str(exc)) from exc
+    return {"id": job_id, "status": "queued"}
+
+
+@app.get("/api/docking/jobs/{job_id}")
+def docking_job(job_id: str) -> dict:
+    require_local_jobs()
+    job = jobs.get_job(job_id)
+    if job is None:
+        raise HTTPException(404, "Job not found.")
+    return job
 
 
 @app.post("/api/analysis")
