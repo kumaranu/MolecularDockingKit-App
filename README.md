@@ -4,10 +4,11 @@ A research-only compound-comparison demo with a FastAPI endpoint and a small
 web interface. It shows the experimental BMX kinase structure 3SXR and
 calculates molecular descriptors using MolecularDockingKit and RDKit.
 
-**No docking, QSAR model, biological activity prediction, accounts, or
-persistent projects are implemented.** The 3D ligand is the experimental
-co-crystallized ligand, not a predicted pose of the submitted compounds.
-This demo is not for clinical use and must not be used for confidential data.
+An optional local worker can run an **experimental, unvalidated** docking job
+for one compound against 3SXR. The reference viewer shows the experimental
+co-crystallized ligand; the separate docking result viewer shows the predicted
+pose. No QSAR model, accounts, or persistent projects are implemented. This
+demo is not for clinical use and must not be used for confidential data.
 
 ## Run locally
 
@@ -22,11 +23,54 @@ uvicorn app.main:app --host 127.0.0.1 --port 8000
 ```
 
 Open http://127.0.0.1:8000. Interactive API documentation is at
-http://127.0.0.1:8000/docs. Run tests with `pytest`.
+http://127.0.0.1:8000/docs. Run tests with `pytest`. GitHub Actions runs the
+test suite on pushes and pull requests using Python 3.10, 3.11, and 3.12.
 
 The 3Dmol.js viewer and fonts load from external providers, so the interactive
 viewer requires internet access. If the viewer cannot load, the descriptor
 analysis remains usable.
+
+## Optional: run a real local docking job
+
+This mode is for **single-user local testing only**. It has no authentication,
+encryption, or per-user access controls. Never enable it on a public server or
+expose its port to other users. On Linux, install Conda and create the worker
+environment once:
+
+```bash
+conda env create --prefix ./.rdock-env --file environment-docking.yml
+```
+
+In one terminal, start the API bound to localhost:
+
+```bash
+MDK_ENABLE_LOCAL_JOBS=1 .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+In a second terminal, in this directory, start the local worker:
+
+```bash
+conda run --no-capture-output --prefix "$PWD/.rdock-env" python -m app.worker
+```
+
+Open the app and submit the first listed compound. The worker must stay
+running until the job finishes. Jobs, logs, prepared structures, and output
+poses are stored in the local `var/` directory, which is not committed to
+Git. The browser URL retains the latest job ID, so reloading it restores the
+status and result while that database is available. Job files are **not
+automatically deleted**. If the worker stops during a job,
+restarting it marks that job failed; submit it again. The queue is limited to
+five pending or running jobs. This SQLite queue is local to one machine; it
+is not the secure remote-worker architecture planned for a hosted service.
+
+The worker selects chain A from 3SXR, uses PDBFixer to add hydrogens at pH
+7.4, and uses Open Babel to create the receptor MOL2. It defines the cavity
+around the co-crystallized ligand 1N1 with a 6 Å radius, generates one
+MMFF-optimized input conformer, and runs rDock's standard `dock.prm` protocol
+once. These choices and the single stochastic run are **not validated** and
+must be reviewed by a computational chemist. A score or pose is not a
+measured affinity or evidence of binding, efficacy, or safety. No redocking
+RMSD or prospective benchmark is provided.
 
 ## How to use
 
@@ -53,10 +97,10 @@ on the server. Inputs are limited to eight molecules and 150 atoms each.
 ## Deployment
 
 The app is not yet a secure multi-user application. It has no authentication,
-rate limiting, private storage, durable jobs, or upload isolation. Deploy it
+rate limiting, private storage, or upload isolation. Deploy it
 publicly only as an explicitly public demo with appropriate host-level
-protections; never submit proprietary structures. Configure the web service
+protections; leave local docking disabled and never submit proprietary structures. Configure the web service
 to install this project, then run `uvicorn app.main:app --host 0.0.0.0 --port
 $PORT`. A free host's resource limits may prevent installation or execution;
-test the chosen host before sharing. Docking requires separate tools, parameter
-files, job isolation, and scientific validation, none of which are included.
+test the chosen host before sharing. Real hosted jobs require a separately
+designed authenticated worker, durable shared storage, isolation, and validation.

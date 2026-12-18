@@ -3,6 +3,7 @@
 const byId = (id) => document.getElementById(id);
 let exampleCompounds = [];
 let lastResult = null;
+let lastDockingResult = null;
 
 function resetExample() {
   byId("compounds").value = exampleCompounds.map((c) => `${c.name}\t${c.smiles}`).join("\n");
@@ -87,12 +88,86 @@ async function runAnalysis() {
 
 function downloadResult() {
   if (!lastResult) return;
-  const url = URL.createObjectURL(new Blob([JSON.stringify(lastResult, null, 2)], { type: "application/json" }));
+  downloadJson(lastResult, "molecular-investigation.json");
+}
+
+function downloadJson(data, filename) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = "molecular-investigation.json";
+  link.download = filename;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function showDockingPose(pose) {
+  const status = byId("pose-status");
+  status.hidden = false;
+  try {
+    if (!window.$3Dmol) throw new Error("3D viewer library could not be loaded.");
+    const response = await fetch("/static/3sxr.pdb");
+    if (!response.ok) throw new Error("Reference structure could not be loaded.");
+    byId("pose-viewer").replaceChildren();
+    const viewer = $3Dmol.createViewer(byId("pose-viewer"), { backgroundColor: "#f0f5f6" });
+    viewer.addModel(await response.text(), "pdb");
+    viewer.addModel(pose, "sdf");
+    viewer.setStyle({}, {});
+    viewer.setStyle({ model: 0, chain: "A", hetflag: false }, { cartoon: { color: "spectrum" } });
+    viewer.setStyle({ model: 1 }, { stick: { colorscheme: "orangeCarbon", radius: 0.22 } });
+    viewer.zoomTo({ chain: "A", hetflag: false });
+    viewer.render();
+    status.hidden = true;
+  } catch (error) {
+    status.textContent = `${error.message} The score and downloadable pose are still available.`;
+  }
+}
+
+async function followDocking(jobId) {
+  try {
+    while (true) {
+      byId("docking-status").textContent = `Job ${jobId}: waiting for status…`;
+      const statusResponse = await fetch(`/api/docking/jobs/${jobId}`);
+      const job = await statusResponse.json();
+      if (!statusResponse.ok) throw new Error(job.detail || "Could not retrieve job status.");
+      byId("docking-status").textContent = `Job ${job.id}: ${job.status}${job.status === "queued" ? " · ensure the local worker is running" : ""}`;
+      if (job.status === "failed") throw new Error(job.error || "Docking failed.");
+      if (job.status === "completed") {
+        lastDockingResult = job;
+        byId("docking-summary").textContent = `${job.result.name} · rDock score ${job.result.score.toFixed(3)} · 1 docking run`;
+        byId("docking-result").hidden = false;
+        await showDockingPose(job.result.pose_sdf);
+        break;
+      }
+      if (job.status !== "queued" && job.status !== "running") throw new Error("Unknown job status.");
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+  } catch (error) {
+    byId("docking-status").textContent = `Job ${jobId}: ${error.message}`;
+  } finally {
+    byId("dock").disabled = false;
+  }
+}
+
+async function runDocking() {
+  const button = byId("dock");
+  try {
+    const compound = readCompounds()[0];
+    button.disabled = true;
+    byId("docking-result").hidden = true;
+    lastDockingResult = null;
+    const response = await fetch("/api/docking/jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ compound }),
+    });
+    const submitted = await response.json();
+    if (!response.ok) throw new Error(typeof submitted.detail === "string" ? submitted.detail : "Invalid compound.");
+    history.replaceState(null, "", `#job=${submitted.id}`);
+    await followDocking(submitted.id);
+  } catch (error) {
+    byId("docking-status").textContent = `Docking unavailable: ${error.message}`;
+    button.disabled = false;
+  }
 }
 
 async function initViewer() {
@@ -126,10 +201,30 @@ async function initialize() {
   } catch (error) {
     byId("run-status").textContent = `${error.message} Reload the page to retry.`;
   }
+  try {
+    const response = await fetch("/api/docking");
+    if (!response.ok) throw new Error("Could not check docking availability.");
+    const availability = await response.json();
+    byId("dock").disabled = !availability.enabled;
+    byId("docking-availability").textContent = availability.enabled
+      ? "Local mode enabled · separate worker required"
+      : "Disabled · see README for local setup";
+    const previousJob = new URLSearchParams(location.hash.slice(1)).get("job");
+    if (availability.enabled && previousJob && /^[0-9a-f]{32}$/.test(previousJob)) {
+      byId("dock").disabled = true;
+      followDocking(previousJob);
+    }
+  } catch (error) {
+    byId("docking-availability").textContent = error.message;
+  }
   initViewer();
 }
 
 byId("load-example").addEventListener("click", resetExample);
 byId("run").addEventListener("click", runAnalysis);
 byId("download").addEventListener("click", downloadResult);
+byId("dock").addEventListener("click", runDocking);
+byId("download-docking").addEventListener("click", () => {
+  if (lastDockingResult) downloadJson(lastDockingResult, "experimental-docking.json");
+});
 initialize();
