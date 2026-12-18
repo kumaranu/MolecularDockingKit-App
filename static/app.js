@@ -4,6 +4,28 @@ const byId = (id) => document.getElementById(id);
 let exampleCompounds = [];
 let lastResult = null;
 let lastDockingResult = null;
+let currentProjectId = null;
+let selectedJobId = null;
+let selectedJobState = null;
+let projectDirty = false;
+let historyLoading = null;
+let workspaceEnabled = false;
+
+async function requestJson(url, options) {
+  const response = await fetch(url, options);
+  const data = await response.json();
+  if (!response.ok) {
+    throw new Error(typeof data.detail === "string" ? data.detail : "Check the submitted data.");
+  }
+  return data;
+}
+
+function markProjectDirty() {
+  if (currentProjectId) {
+    projectDirty = true;
+    byId("project-status").textContent = "Unsaved compound changes.";
+  }
+}
 
 function resetExample() {
   byId("compounds").value = exampleCompounds.map((c) => `${c.name}\t${c.smiles}`).join("\n");
@@ -11,17 +33,68 @@ function resetExample() {
   byId("results-section").hidden = true;
   byId("run-status").textContent = "Ready to analyze the example set.";
   lastResult = null;
+  markProjectDirty();
 }
 
-function readCompounds() {
+function readCompounds(allowEmpty = false) {
   const lines = byId("compounds").value.split(/\r?\n/).filter((line) => line.trim());
-  if (!lines.length || lines.length > 8) throw new Error("Enter between 1 and 8 compounds.");
+  if ((!allowEmpty && !lines.length) || lines.length > 8) throw new Error("Enter between 1 and 8 compounds.");
   return lines.map((line, index) => {
     let separator = line.indexOf("\t");
     if (separator < 0) separator = line.indexOf(",");
     if (separator < 0) throw new Error(`Line ${index + 1} needs a name and SMILES separated by a tab or comma.`);
     return { name: line.slice(0, separator).trim(), smiles: line.slice(separator + 1).trim() };
   });
+}
+
+function parseCsvRow(line) {
+  const fields = [];
+  let value = "";
+  let quoted = false;
+  let closed = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quoted) {
+      if (ch === '"' && line[i + 1] === '"') { value += '"'; i++; }
+      else if (ch === '"') { quoted = false; closed = true; }
+      else value += ch;
+    } else if (ch === ",") {
+      fields.push(value.trim()); value = ""; closed = false;
+    } else if (ch === '"' && !value.trim() && !closed) {
+      value = ""; quoted = true;
+    } else if (closed && !/\s/.test(ch)) {
+      throw new Error("Invalid CSV quoting.");
+    } else {
+      value += ch;
+    }
+  }
+  if (quoted) throw new Error("Unclosed CSV quote. Multiline fields are not supported.");
+  fields.push(value.trim());
+  if (fields.length !== 2) throw new Error("Each CSV row must have exactly two columns; quote fields containing commas.");
+  return fields;
+}
+
+async function importCompounds(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    if (file.size > 65536) throw new Error("Compound files must be 64 KB or smaller.");
+    const text = (await file.text()).replace(/^\uFEFF/, "");
+    const lines = text.split(/\r?\n/).filter((line) => line.trim());
+    const rows = lines.map((line) => line.includes("\t")
+      ? line.split("\t").map((part) => part.trim())
+      : parseCsvRow(line));
+    if (rows[0]?.length === 2 && rows[0][0].toLowerCase() === "name" && rows[0][1].toLowerCase() === "smiles") rows.shift();
+    if (!rows.length || rows.length > 8) throw new Error("Import between 1 and 8 compounds.");
+    if (rows.some((row) => row.length !== 2 || !row[0] || !row[1])) throw new Error("Each row needs a name and a SMILES.");
+    byId("compounds").value = rows.map(([name, smiles]) => `${name}\t${smiles}`).join("\n");
+    markProjectDirty();
+    byId("run-status").textContent = `Imported ${rows.length} compounds. Save them to the project.`;
+  } catch (error) {
+    byId("run-status").textContent = `Import failed: ${error.message}`;
+  } finally {
+    event.target.value = "";
+  }
 }
 
 function cell(row, value, className = "") {
@@ -100,16 +173,18 @@ function downloadJson(data, filename) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function showDockingPose(pose) {
+async function showDockingPose(pose, jobId, projectId) {
   const status = byId("pose-status");
   status.hidden = false;
   try {
     if (!window.$3Dmol) throw new Error("3D viewer library could not be loaded.");
     const response = await fetch("/static/3sxr.pdb");
     if (!response.ok) throw new Error("Reference structure could not be loaded.");
+    const pdb = await response.text();
+    if (jobId !== selectedJobId || projectId !== currentProjectId) return;
     byId("pose-viewer").replaceChildren();
     const viewer = $3Dmol.createViewer(byId("pose-viewer"), { backgroundColor: "#f0f5f6" });
-    viewer.addModel(await response.text(), "pdb");
+    viewer.addModel(pdb, "pdb");
     viewer.addModel(pose, "sdf");
     viewer.setStyle({}, {});
     viewer.setStyle({ model: 0, chain: "A", hetflag: false }, { cartoon: { color: "spectrum" } });
@@ -118,55 +193,185 @@ async function showDockingPose(pose) {
     viewer.render();
     status.hidden = true;
   } catch (error) {
-    status.textContent = `${error.message} The score and downloadable pose are still available.`;
+    if (jobId === selectedJobId && projectId === currentProjectId) {
+      status.textContent = `${error.message} The score and downloadable pose are still available.`;
+    }
   }
 }
 
-async function followDocking(jobId) {
+function setProjectBusy(busy) {
+  for (const id of ["compounds", "compound-file", "load-example"]) {
+    byId(id).disabled = busy;
+  }
+  for (const id of ["project-select", "new-project", "create-project"]) {
+    byId(id).disabled = busy || !workspaceEnabled;
+  }
+  for (const id of ["save-compounds", "dock"]) {
+    byId(id).disabled = busy || !workspaceEnabled || !currentProjectId;
+  }
+}
+
+function setLocation(jobId = null) {
+  const hash = new URLSearchParams({ project: currentProjectId });
+  if (jobId) hash.set("job", jobId);
+  history.replaceState(null, "", `#${hash}`);
+}
+
+async function loadProjects(selectedId) {
+  const projects = await requestJson("/api/projects");
+  const select = byId("project-select");
+  select.replaceChildren();
+  for (const project of projects) {
+    const option = document.createElement("option");
+    option.value = project.id;
+    option.textContent = project.name;
+    select.appendChild(option);
+  }
+  select.value = projects.some((project) => project.id === selectedId) ? selectedId : "default";
+  return select.value;
+}
+
+async function loadProject(projectId, jobId = null) {
+  setProjectBusy(true);
   try {
-    while (true) {
-      byId("docking-status").textContent = `Job ${jobId}: waiting for status…`;
-      const statusResponse = await fetch(`/api/docking/jobs/${jobId}`);
-      const job = await statusResponse.json();
-      if (!statusResponse.ok) throw new Error(job.detail || "Could not retrieve job status.");
-      byId("docking-status").textContent = `Job ${job.id}: ${job.status}${job.status === "queued" ? " · ensure the local worker is running" : ""}`;
-      if (job.status === "failed") throw new Error(job.error || "Docking failed.");
-      if (job.status === "completed") {
-        lastDockingResult = job;
-        byId("docking-summary").textContent = `${job.result.name} · rDock score ${job.result.score.toFixed(3)} · 1 docking run`;
-        byId("docking-result").hidden = false;
-        await showDockingPose(job.result.pose_sdf);
-        break;
-      }
-      if (job.status !== "queued" && job.status !== "running") throw new Error("Unknown job status.");
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+    const project = await requestJson(`/api/projects/${projectId}`);
+    currentProjectId = project.id;
+    byId("project-select").value = project.id;
+    byId("project-title").textContent = project.name;
+    const compounds = project.compounds === null ? exampleCompounds : project.compounds;
+    byId("compounds").value = compounds.map((c) => `${c.name}\t${c.smiles}`).join("\n");
+    projectDirty = false;
+    selectedJobId = jobId;
+    selectedJobState = null;
+    lastDockingResult = null;
+    lastResult = null;
+    byId("results-section").hidden = true;
+    byId("docking-result").hidden = true;
+    byId("docking-status").textContent = "";
+    byId("project-status").textContent = `Project "${project.name}" loaded.`;
+    setLocation(jobId);
+    await refreshHistory();
+  } finally {
+    setProjectBusy(false);
+  }
+}
+
+async function createProject() {
+  try {
+    if (projectDirty && !confirm("Discard unsaved compound changes?")) return;
+    const name = byId("new-project").value.trim();
+    if (!name) throw new Error("Enter a project name.");
+    setProjectBusy(true);
+    const project = await requestJson("/api/projects", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }),
+    });
+    await loadProjects(project.id);
+    await loadProject(project.id);
+    byId("new-project").value = "";
+  } catch (error) {
+    byId("project-status").textContent = `Could not create project: ${error.message}`;
+  } finally {
+    setProjectBusy(false);
+  }
+}
+
+async function saveCompounds() {
+  try {
+    const compounds = readCompounds(true);
+    setProjectBusy(true);
+    await requestJson(`/api/projects/${currentProjectId}/compounds`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ compounds }),
+    });
+    projectDirty = false;
+    byId("project-status").textContent = "Compounds saved to this project.";
+  } catch (error) {
+    byId("project-status").textContent = `Could not save compounds: ${error.message}`;
+  } finally {
+    setProjectBusy(false);
+  }
+}
+
+async function showJob(jobId) {
+  const projectId = currentProjectId;
+  selectedJobId = jobId;
+  selectedJobState = null;
+  setLocation(jobId);
+  byId("docking-result").hidden = true;
+  lastDockingResult = null;
+  try {
+    const job = await requestJson(`/api/docking/jobs/${jobId}`);
+    if (projectId !== currentProjectId || jobId !== selectedJobId) return;
+    if (job.project_id !== projectId) throw new Error("This job belongs to another project.");
+    selectedJobState = job.status;
+    byId("docking-status").textContent = `Job ${job.id}: ${job.status}${job.status === "queued" ? " · ensure the local worker is running" : ""}${job.error ? ` · ${job.error}` : ""}`;
+    if (job.status === "completed") {
+      lastDockingResult = job;
+      byId("docking-summary").textContent = `${job.result.name} · rDock score ${job.result.score.toFixed(3)} · 1 docking run`;
+      byId("docking-result").hidden = false;
+      await showDockingPose(job.result.pose_sdf, jobId, projectId);
     }
   } catch (error) {
-    byId("docking-status").textContent = `Job ${jobId}: ${error.message}`;
+    if (projectId === currentProjectId && jobId === selectedJobId) {
+      byId("docking-status").textContent = `Could not load job ${jobId}: ${error.message}`;
+    }
+  }
+}
+
+async function refreshHistory() {
+  if (!currentProjectId || historyLoading === currentProjectId) return;
+  const projectId = currentProjectId;
+  historyLoading = projectId;
+  try {
+    const historyJobs = await requestJson(`/api/projects/${projectId}/jobs`);
+    if (projectId !== currentProjectId) return;
+    const body = byId("job-history");
+    body.replaceChildren();
+    for (const job of historyJobs) {
+      const row = document.createElement("tr");
+      cell(row, job.name);
+      cell(row, job.status);
+      cell(row, job.score === null ? "—" : job.score.toFixed(3));
+      cell(row, job.created_at);
+      const action = document.createElement("button");
+      action.className = "text-button";
+      action.type = "button";
+      action.textContent = "View";
+      action.setAttribute("aria-label", `View job for ${job.name} (${job.status})`);
+      action.addEventListener("click", () => showJob(job.id));
+      const actionCell = document.createElement("td");
+      actionCell.appendChild(action);
+      row.appendChild(actionCell);
+      body.appendChild(row);
+    }
+    byId("history-status").textContent = historyJobs.length ? `${historyJobs.length} recent job(s).` : "No docking jobs in this project yet.";
+    const selected = historyJobs.find((job) => job.id === selectedJobId);
+    if (selected && selected.status !== selectedJobState) await showJob(selected.id);
+    else if (selectedJobId && !selected && selectedJobState === null) await showJob(selectedJobId);
+  } catch (error) {
+    if (projectId === currentProjectId) byId("history-status").textContent = `Could not load job history: ${error.message}`;
   } finally {
-    byId("dock").disabled = false;
+    if (historyLoading === projectId) historyLoading = null;
   }
 }
 
 async function runDocking() {
-  const button = byId("dock");
   try {
-    const compound = readCompounds()[0];
-    button.disabled = true;
-    byId("docking-result").hidden = true;
-    lastDockingResult = null;
-    const response = await fetch("/api/docking/jobs", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ compound }),
+    const compounds = readCompounds();
+    setProjectBusy(true);
+    const submitted = await requestJson(`/api/projects/${currentProjectId}/docking/jobs`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ compounds }),
     });
-    const submitted = await response.json();
-    if (!response.ok) throw new Error(typeof submitted.detail === "string" ? submitted.detail : "Invalid compound.");
-    history.replaceState(null, "", `#job=${submitted.id}`);
-    await followDocking(submitted.id);
+    projectDirty = false;
+    byId("project-status").textContent = "Compounds saved to this project.";
+    byId("docking-status").textContent = `Queued ${submitted.job_ids.length} job(s).`;
+    selectedJobId = submitted.job_ids[0];
+    selectedJobState = null;
+    setLocation(selectedJobId);
+    await refreshHistory();
   } catch (error) {
     byId("docking-status").textContent = `Docking unavailable: ${error.message}`;
-    button.disabled = false;
+  } finally {
+    setProjectBusy(false);
   }
 }
 
@@ -205,17 +410,28 @@ async function initialize() {
     const response = await fetch("/api/docking");
     if (!response.ok) throw new Error("Could not check docking availability.");
     const availability = await response.json();
-    byId("dock").disabled = !availability.enabled;
+    workspaceEnabled = availability.enabled;
     byId("docking-availability").textContent = availability.enabled
       ? "Local mode enabled · separate worker required"
       : "Disabled · see README for local setup";
-    const previousJob = new URLSearchParams(location.hash.slice(1)).get("job");
-    if (availability.enabled && previousJob && /^[0-9a-f]{32}$/.test(previousJob)) {
-      byId("dock").disabled = true;
-      followDocking(previousJob);
+    if (availability.enabled) {
+      const hash = new URLSearchParams(location.hash.slice(1));
+      const previousJob = hash.get("job");
+      let projectId = hash.get("project");
+      if (!projectId && previousJob && /^[0-9a-f]{32}$/.test(previousJob)) {
+        const job = await requestJson(`/api/docking/jobs/${previousJob}`);
+        projectId = job.project_id;
+      }
+      const selected = await loadProjects(projectId || "default");
+      await loadProject(selected, previousJob && /^[0-9a-f]{32}$/.test(previousJob) ? previousJob : null);
+      byId("refresh-jobs").disabled = false;
+      setInterval(() => { if (!document.hidden) refreshHistory(); }, 3000);
+    } else {
+      byId("project-status").textContent = "Enable local docking to use saved projects and job history.";
     }
   } catch (error) {
     byId("docking-availability").textContent = error.message;
+    byId("project-status").textContent = `Could not load workspace: ${error.message}`;
   }
   initViewer();
 }
@@ -224,6 +440,31 @@ byId("load-example").addEventListener("click", resetExample);
 byId("run").addEventListener("click", runAnalysis);
 byId("download").addEventListener("click", downloadResult);
 byId("dock").addEventListener("click", runDocking);
+byId("compounds").addEventListener("input", markProjectDirty);
+byId("compound-file").addEventListener("change", importCompounds);
+byId("save-compounds").addEventListener("click", saveCompounds);
+byId("create-project").addEventListener("click", createProject);
+byId("refresh-jobs").addEventListener("click", refreshHistory);
+byId("project-select").addEventListener("change", async (event) => {
+  const previous = currentProjectId;
+  const next = event.target.value;
+  if (projectDirty && !confirm("Discard unsaved compound changes?")) {
+    event.target.value = previous;
+    return;
+  }
+  try {
+    await loadProject(next);
+  } catch (error) {
+    event.target.value = previous;
+    byId("project-status").textContent = `Could not load project: ${error.message}`;
+  }
+});
+window.addEventListener("beforeunload", (event) => {
+  if (projectDirty) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
 byId("download-docking").addEventListener("click", () => {
   if (lastDockingResult) downloadJson(lastDockingResult, "experimental-docking.json");
 });
