@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#111b29">
+  <title>Molecular Investigation | Research demo</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script defer src="https://3dmol.csb.pitt.edu/build/3Dmol-min.js"></script>
+  <script defer src="/static/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-icon">◈</span><span>Molecular<span class="brand-light">Discovery</span><small>RESEARCH WORKSPACE</small></span></div>
+    <div class="top-actions"><span class="demo-badge"><span></span> PUBLIC DEMO</span><a href="/docs">API docs ↗</a></div>
+  </header>
+  <main>
+    <div class="page-heading">
+      <div><div class="eyebrow">WORKSPACE <span>/</span> EXAMPLE PROJECT</div><h1>Compound investigation</h1><p>Explore a reference target and compare a small set of compounds.</p></div>
+      <a class="source-link" href="https://www.rcsb.org/structure/3SXR" target="_blank" rel="noopener noreferrer">View PDB entry ↗</a>
+    </div>
+    <div class="notice"><strong>Research demo.</strong> Calculations below are molecular descriptors and structural similarity—not docking, biological activity, or clinical predictions. Do not enter confidential data.</div>
+    <div class="layout">
+      <section class="primary">
+        <article class="card target-card">
+          <div class="section-header"><div><div class="overline">01 &nbsp; REFERENCE TARGET</div><h2>BMX kinase <span class="muted">/</span> 3SXR</h2></div><span class="tag">EXPERIMENTAL STRUCTURE</span></div>
+          <div class="target-layout">
+            <div class="viewer-wrap"><div id="viewer" aria-label="Interactive 3D view of experimental BMX kinase structure"></div><div id="viewer-status" class="viewer-status">Loading 3D reference structure…</div><span class="viewer-label">DRAG TO ROTATE &nbsp; · &nbsp; SCROLL TO ZOOM</span></div>
+            <div class="target-details"><p class="target-intro">Explore an experimental structure of BMX kinase with its co-crystallized ligand.</p><dl><div><dt>Source</dt><dd>RCSB PDB · 3SXR</dd></div><div><dt>Ligand shown</dt><dd>Dasatinib · 1N1</dd></div><div><dt>Visualization</dt><dd>Protein cartoon + ligand sticks</dd></div></dl><div class="reference-note">This is the experimental reference structure, not a predicted docking pose.</div></div>
+          </div>
+        </article>
+        <article class="card analysis-card">
+          <div class="section-header"><div><div class="overline">02 &nbsp; COMPOUND SET</div><h2>Compare compounds</h2><p>Enter one compound per line: name, then SMILES separated by a tab or comma.</p></div><button id="load-example" class="text-button" type="button">Reset example ↺</button></div>
+          <label for="compounds">COMPOUNDS <span>Up to 8 · 150 atoms each</span></label>
+          <textarea id="compounds" spellcheck="false" rows="6"></textarea>
+          <div class="analysis-footer"><label class="checkbox"><input type="checkbox" id="similarity" checked><span>Calculate similarity to the first compound</span></label><button id="run" class="primary-button" type="button">Run comparison <span>→</span></button></div>
+          <div id="run-status" role="status" aria-live="polite">Ready to analyze the example set.</div>
+        </article>
+        <article class="card results-card" id="results-section" hidden>
+          <div class="section-header"><div><div class="overline">03 &nbsp; RESULTS</div><h2>Compound overview</h2><p>Calculated descriptors and similarity. These are not activity predictions.</p></div><button id="download" class="secondary-button" type="button">↓ &nbsp; Export JSON</button></div>
+          <div class="table-wrap"><table><thead><tr><th>COMPOUND</th><th>MW <small>g/mol</small></th><th>LOGP</th><th>TPSA <small>Å²</small></th><th>HBD / HBA</th><th>RULE OF FIVE</th><th>SIMILARITY <small>TO FIRST</small></th></tr></thead><tbody id="results"></tbody></table></div>
+          <div class="results-foot">Similarity: Morgan fingerprints (radius 2, 2048 bits), Tanimoto coefficient. Rule-of-five pass allows at most one violation.</div>
+        </article>
+      </section>
+      <aside>
+        <div class="card side-card"><div class="overline">PROJECT OVERVIEW</div><h3>Example investigation</h3><p>A starting point for exploring a target alongside molecular properties.</p><div class="side-divider"></div><div class="side-row"><span>Target</span><strong>BMX kinase</strong></div><div class="side-row"><span>Reference</span><strong>3SXR</strong></div><div class="side-row"><span>Analysis</span><strong>RDKit descriptors</strong></div><div class="side-row"><span>Data</span><strong>Example / user input</strong></div></div>
+        <div class="card side-card"><div class="overline">WORKFLOW</div><ol class="steps"><li class="active"><span>1</span><div><strong>Inspect target</strong><small>Explore the reference structure</small></div></li><li class="active"><span>2</span><div><strong>Compare compounds</strong><small>Calculate molecular descriptors</small></div></li><li><span>3</span><div><strong>Docking &amp; models</strong><small>Not available in this demo</small></div></li></ol></div>
+        <div class="help-card"><span>✦</span><div><strong>Interpret with care</strong><p>Properties and similarity are screening aids, not evidence of binding, safety, or efficacy.</p></div></div>
+      </aside>
+    </div>
+    <footer>RESEARCH DEMONSTRATION <span>·</span> NOT FOR CLINICAL USE <span>·</span> RCSB PDB 3SXR <span>·</span> POWERED BY RDKIT</footer>
+  </main>
+</body>
+</html>

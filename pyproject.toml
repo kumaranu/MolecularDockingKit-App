@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "molecular-docking-kit-app"
+version = "0.1.0"
+description = "A research demo for molecular investigation"
+requires-python = ">=3.10,<3.13"
+dependencies = [
+  "fastapi>=0.115,<1",
+  "uvicorn[standard]>=0.30,<1",
+  "MolecularDockingKit @ git+https://github.com/kumaranu/MolecularDockingKit.git@8d423b6647e3bd3a65bc7ba4f6bb4c59a7ea3c23",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10", "httpx>=0.27,<1"]
+
+[tool.setuptools]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
