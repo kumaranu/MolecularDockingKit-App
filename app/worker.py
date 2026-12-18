@@ -1,8 +1,9 @@
-"""Single-machine worker for the unvalidated 3SXR docking example."""
+"""Single-machine worker for unvalidated exploratory docking."""
 
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import fcntl
 import hashlib
 import logging
@@ -17,9 +18,9 @@ from pathlib import Path
 from openmm.app import PDBFile
 from pdbfixer import PDBFixer
 from rdkit import Chem, rdBase
-from rdkit.Chem import AllChem
+from rdkit.Chem import AllChem, rdMolAlign
 
-from app import jobs
+from app import jobs, targets
 
 REFERENCE = jobs.ROOT / "static" / "3sxr.pdb"
 logger = logging.getLogger(__name__)
@@ -44,16 +45,33 @@ END_SECTION
 """
 
 
+def tool_warnings(output: str) -> list[str]:
+    lines = output.replace("\x00", "").splitlines()
+    warnings = []
+    for index, line in enumerate(lines):
+        if "warning" in line.lower():
+            detail = line.strip()
+            if "RBT_MODEL_ERROR" in line and index + 1 < len(lines):
+                detail += f": {lines[index + 1].strip()}"
+            warnings.append(detail[:300])
+    return warnings
+
+
 def run_tool(command: list[str], workdir: Path, log_name: str) -> None:
     completed = subprocess.run(
         command, cwd=workdir, capture_output=True, text=True, timeout=300, check=False
     )
     output = completed.stdout + "\n" + completed.stderr
     (workdir / log_name).write_text(output, encoding="utf-8")
+    warnings = tool_warnings(output)
     if completed.returncode:
-        raise RuntimeError(f"{command[0]} failed (exit {completed.returncode}); see {log_name}.")
-    if command[0] == "obabel" and "warning" in output.lower():
-        raise RuntimeError(f"Open Babel reported a preparation warning; see {log_name}.")
+        detail = next((line.strip() for line in output.splitlines() if line.strip()), "No diagnostic output.")
+        raise RuntimeError(f"{command[0]} failed (exit {completed.returncode}): {detail[:300]}. See {log_name}.")
+    if command[0] == "obabel" and warnings:
+        raise RuntimeError(f"Open Babel preparation warning: {warnings[0]}. See {log_name}.")
+    unsupported = next((warning for warning in warnings if "undefined tripos type" in warning.lower()), None)
+    if unsupported:
+        raise RuntimeError(f"rDock does not recognize an atom type: {unsupported}. See {log_name}.")
 
 
 def prepare_reference(workdir: Path) -> None:
@@ -88,24 +106,97 @@ def prepare_reference(workdir: Path) -> None:
     (workdir / "system.prm").write_text(SYSTEM, encoding="utf-8")
 
 
+def prepare_benchmark_reference(target_id: str, workdir: Path) -> None:
+    receptor = targets.benchmark_input(target_id, "receptor.pdb")
+    ligand_name = "reference.sdf" if target_id == "aa2ar" else "crystal_ligand.mol2"
+    ligand = targets.benchmark_input(target_id, ligand_name)
+    ligand_copy = "source-ligand.sdf" if target_id == "aa2ar" else "source-ligand.mol2"
+    shutil.copyfile(receptor, workdir / "source-receptor.pdb")
+    shutil.copyfile(ligand, workdir / ligand_copy)
+    pdb = PDBFile(str(receptor))
+    atoms = list(pdb.topology.atoms())
+    if not atoms:
+        raise RuntimeError("The benchmark receptor contains unknown elements.")
+    expected: Counter[str] = Counter()
+    for atom in atoms:
+        if atom.element is None:
+            raise RuntimeError("The benchmark receptor contains unknown elements.")
+        if atom.element.symbol != "H":
+            expected[atom.element.symbol] += 1
+    if expected["Zn"]:
+        raise RuntimeError(
+            "This receptor contains zinc; the current rDock setup does not recognize "
+            "its atom type or model metal coordination. Target-specific preparation is required."
+        )
+    if target_id == "aa2ar":
+        fixer = PDBFixer(filename=str(receptor))
+        fixer.findMissingResidues()
+        fixer.findNonstandardResidues()
+        fixer.findMissingAtoms()
+        if fixer.missingResidues or fixer.nonstandardResidues or fixer.missingAtoms:
+            raise RuntimeError("Receptor requires manual preparation before protonation.")
+        fixer.addMissingHydrogens(7.4)
+        topology, positions = fixer.topology, fixer.positions
+    else:
+        topology, positions = pdb.topology, pdb.positions
+    with (workdir / "normalized-receptor.pdb").open("w", encoding="utf-8") as file:
+        PDBFile.writeFile(topology, positions, file, keepIds=True)
+    command = ["obabel", "normalized-receptor.pdb", "-O", "receptor.mol2"]
+    if target_id != "aa2ar":
+        command.append("-h")
+    run_tool(command, workdir, "receptor.log")
+    converted = Chem.MolFromMol2File(str(workdir / "receptor.mol2"), sanitize=False, removeHs=False)
+    if converted is None:
+        raise RuntimeError("The converted receptor could not be read.")
+    actual = Counter(atom.GetSymbol() for atom in converted.GetAtoms() if atom.GetSymbol() != "H")
+    if expected != actual:
+        raise RuntimeError("Receptor conversion changed the heavy-atom composition.")
+    if any(atom.GetSymbol() == "H" and atom.GetDegree() != 1 for atom in converted.GetAtoms()):
+        raise RuntimeError("Receptor conversion produced disconnected hydrogens.")
+    run_tool(["obabel", ligand_copy, "-O", "reference.sd", "-h"], workdir, "reference.log")
+    references = [ref for ref in Chem.SDMolSupplier(str(workdir / "reference.sd")) if ref is not None]
+    if len(references) != 1:
+        raise RuntimeError("Reference ligand did not contain exactly one valid molecule.")
+    (workdir / "system.prm").write_text(SYSTEM.replace("3SXR_EXPERIMENTAL", f"{target_id.upper()}_EXPERIMENTAL"), encoding="utf-8")
+
+
 def use_batch_reference(job: dict, workdir: Path) -> None:
+    target_id = job.get("target_id") or targets.DEFAULT_TARGET
+    if targets.get_target(target_id) is None:
+        raise ValueError("Unknown docking target.")
     batch_id = job.get("batch_id")
     if batch_id is None:
-        prepare_reference(workdir)
+        if target_id == targets.DEFAULT_TARGET:
+            prepare_reference(workdir)
+        else:
+            prepare_benchmark_reference(target_id, workdir)
         return
     if not re.fullmatch(r"[0-9a-f]{32}", batch_id):
         raise ValueError("Invalid batch identifier.")
     batchdir = jobs.data_dir() / "batches" / batch_id
-    files = ("receptor.mol2", "reference.sd", "system.prm")
+    files = ["receptor.mol2", "reference.sd", "system.prm"]
+    if target_id != targets.DEFAULT_TARGET:
+        files.extend(["source-receptor.pdb", "source-ligand.sdf" if target_id == "aa2ar" else "source-ligand.mol2"])
     if (batchdir / "ready").is_file():
         for name in files:
             shutil.copyfile(batchdir / name, workdir / name)
         return
-    prepare_reference(workdir)
+    if target_id == targets.DEFAULT_TARGET:
+        prepare_reference(workdir)
+    else:
+        prepare_benchmark_reference(target_id, workdir)
     batchdir.mkdir(mode=0o700, parents=True, exist_ok=True)
     for name in files:
         shutil.copyfile(workdir / name, batchdir / name)
     (batchdir / "ready").write_text("prepared\n", encoding="utf-8")
+
+
+def redocking_rmsd(pose: Chem.Mol, reference: Chem.Mol) -> float | None:
+    pose = Chem.RemoveHs(pose)
+    reference = Chem.RemoveHs(reference)
+    if Chem.MolToSmiles(pose) != Chem.MolToSmiles(reference):
+        return None
+    return float(rdMolAlign.CalcRMS(pose, reference))
 
 
 def execute(job: dict) -> dict:
@@ -146,18 +237,33 @@ def execute(job: dict) -> dict:
         raise RuntimeError("rDock returned a non-finite score.")
     docking_log = (workdir / "docking.log").read_text(encoding="utf-8")
     seed = re.search(r"RANDOM_NUMBER_SEED:\s*(\d+)", docking_log)
-    return {
+    references = [ref for ref in Chem.SDMolSupplier(str(workdir / "reference.sd")) if ref is not None]
+    if len(references) != 1:
+        raise RuntimeError("Reference ligand did not contain exactly one valid molecule.")
+    rmsd = redocking_rmsd(poses[0], references[0])
+    target_id = job.get("target_id") or targets.DEFAULT_TARGET
+    target = targets.get_target(target_id)
+    if target is None:
+        raise ValueError("Unknown docking target.")
+    result = {
         "name": job["name"],
         "smiles": job["smiles"],
         "score": score,
         "pose_sdf": pose_path.read_text(encoding="utf-8"),
-        "target": "3SXR chain A",
-        "reference_ligand": "1N1, chain A; used to define the cavity",
+        "target": "3SXR chain A" if target_id == targets.DEFAULT_TARGET else f"{target['name']} ({target['pdb']})",
+        "target_id": target_id,
+        "reference_ligand": "1N1, chain A; used to define the cavity" if target_id == targets.DEFAULT_TARGET
+        else "RCSB 3EML ZMA chain A residue 401; used to define the cavity" if target_id == "aa2ar"
+        else "DUD-E crystal ligand; used to define the cavity",
         "settings": {
             "docking_runs": 1,
             "conformer_seed": 42,
             "docking_seed": int(seed.group(1)) if seed else "not recorded",
-            "receptor_protonation_pH": 7.4,
+            "receptor_preparation": (
+                "PDBFixer hydrogens at pH 7.4"
+                if target_id in {targets.DEFAULT_TARGET, "aa2ar"}
+                else "DUD-E receptor normalized with OpenMM; Open Babel hydrogens"
+            ),
             "cavity_radius_angstrom": 6.0,
             "protocol": "rDock dock.prm",
         },
@@ -176,6 +282,28 @@ def execute(job: dict) -> dict:
             "Receptor and ligand protonation and preparation require scientific review.",
         ],
     }
+    warnings = [
+        f"{name}: {warning}"
+        for name in ("cavity.log", "docking.log")
+        for warning in tool_warnings((workdir / name).read_text(encoding="utf-8"))
+    ]
+    if warnings:
+        result["warnings"] = warnings
+        result["limitations"].append("rDock reported warnings; inspect them before interpreting this result.")
+    if target_id in {targets.DEFAULT_TARGET, "aa2ar"}:
+        result["settings"]["receptor_protonation_pH"] = 7.4
+    if target_id != targets.DEFAULT_TARGET:
+        result["input_sha256"]["source_receptor_pdb"] = hashlib.sha256((workdir / "source-receptor.pdb").read_bytes()).hexdigest()
+        ligand_name = "source-ligand.sdf" if target_id == "aa2ar" else "source-ligand.mol2"
+        result["input_sha256"][ligand_name.replace(".", "_")] = hashlib.sha256((workdir / ligand_name).read_bytes()).hexdigest()
+        result["limitations"].append("DUD-E target preparation and cofactors require target-specific scientific review.")
+    if rmsd is not None:
+        result["redocking"] = {
+            "heavy_atom_rmsd_angstrom": rmsd,
+            "method": "symmetry-aware RDKit CalcRMS in the receptor coordinate frame; no alignment",
+            "limitations": "The reference ligand also defined the cavity; this is not a blind test.",
+        }
+    return result
 
 
 def main() -> None:
