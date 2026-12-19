@@ -1,12 +1,14 @@
 # MolecularDockingKit-App: research demo
 
 A research-only compound-comparison demo with a FastAPI endpoint and a small
-web interface. It shows the experimental BMX kinase structure 3SXR and
-calculates molecular descriptors using MolecularDockingKit and RDKit.
+web interface. It calculates molecular descriptors using MolecularDockingKit
+and RDKit and displays structures for a selection of research targets. BMX
+kinase (3SXR) is the default example, not the only target.
 
 An optional local worker can run **experimental, unvalidated** docking jobs
 for up to eight compounds against 3SXR or registered public benchmark targets,
-subject to preparation limitations below. The reference viewer shows the
+subject to preparation limitations below. Custom receptors and binding sites
+are not currently supported. The reference viewer shows the
 reference ligand; the separate docking result viewer shows the predicted pose.
 Named projects, saved compound lists, and job history are stored locally.
 There is no QSAR model, authentication, or access control. This demo is not for
