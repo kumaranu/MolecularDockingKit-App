@@ -59,7 +59,7 @@ def tool_warnings(output: str) -> list[str]:
 
 def run_tool(command: list[str], workdir: Path, log_name: str) -> None:
     completed = subprocess.run(
-        command, cwd=workdir, capture_output=True, text=True, timeout=300, check=False
+        command, cwd=workdir, capture_output=True, text=True, check=False
     )
     output = completed.stdout + "\n" + completed.stderr
     (workdir / log_name).write_text(output, encoding="utf-8")
@@ -67,8 +67,6 @@ def run_tool(command: list[str], workdir: Path, log_name: str) -> None:
     if completed.returncode:
         detail = next((line.strip() for line in output.splitlines() if line.strip()), "No diagnostic output.")
         raise RuntimeError(f"{command[0]} failed (exit {completed.returncode}): {detail[:300]}. See {log_name}.")
-    if command[0] == "obabel" and warnings:
-        raise RuntimeError(f"Open Babel preparation warning: {warnings[0]}. See {log_name}.")
     unsupported = next((warning for warning in warnings if "undefined tripos type" in warning.lower()), None)
     if unsupported:
         raise RuntimeError(f"rDock does not recognize an atom type: {unsupported}. See {log_name}.")
@@ -160,14 +158,59 @@ def prepare_benchmark_reference(target_id: str, workdir: Path) -> None:
     (workdir / "system.prm").write_text(SYSTEM.replace("3SXR_EXPERIMENTAL", f"{target_id.upper()}_EXPERIMENTAL"), encoding="utf-8")
 
 
+def prepare_custom_reference(target: dict, workdir: Path) -> None:
+    receptor_format = target["receptor_format"]
+    ligand_format = target["ligand_format"]
+    source = workdir / f"source-receptor.{receptor_format}"
+    ligand = workdir / f"source-ligand.{ligand_format}"
+    receptor = target["receptor"]
+    if target["preparation"] == "automatic":
+        if target["chain"]:
+            lines = [
+                line for line in receptor.splitlines()
+                if line.startswith(("ATOM  ", "HETATM")) and line[21:22] == target["chain"]
+            ]
+            if not lines:
+                raise ValueError("The selected receptor chain contains no atoms.")
+            receptor = "\n".join(lines) + "\nEND\n"
+        source.write_text(receptor, encoding="utf-8")
+        fixer = PDBFixer(filename=str(source))
+        fixer.findMissingResidues()
+        fixer.findNonstandardResidues()
+        fixer.findMissingAtoms()
+        if fixer.missingResidues or fixer.nonstandardResidues or fixer.missingAtoms:
+            raise RuntimeError("Receptor requires manual preparation before protonation.")
+        fixer.addMissingHydrogens(7.4)
+        with (workdir / "receptor_fixed.pdb").open("w", encoding="utf-8") as file:
+            PDBFile.writeFile(fixer.topology, fixer.positions, file, keepIds=True)
+        run_tool(["obabel", "receptor_fixed.pdb", "-O", "receptor.mol2"], workdir, "receptor.log")
+    else:
+        source.write_text(receptor, encoding="utf-8")
+        shutil.copyfile(source, workdir / "receptor.mol2")
+    ligand.write_text(target["ligand"], encoding="utf-8")
+    run_tool(["obabel", ligand.name, "-O", "reference.sd", "-h"], workdir, "reference.log")
+    references = [ref for ref in Chem.SDMolSupplier(str(workdir / "reference.sd")) if ref is not None]
+    if len(references) != 1:
+        raise RuntimeError("Reference ligand did not contain exactly one valid molecule.")
+    (workdir / "system.prm").write_text(
+        SYSTEM.replace("3SXR_EXPERIMENTAL", "CUSTOM_EXPERIMENTAL"), encoding="utf-8"
+    )
+
+
 def use_batch_reference(job: dict, workdir: Path) -> None:
     target_id = job.get("target_id") or targets.DEFAULT_TARGET
-    if targets.get_target(target_id) is None:
+    target = targets.get_target(target_id)
+    if target is None:
         raise ValueError("Unknown docking target.")
+    custom = jobs.get_custom_target(target_id) if target.get("kind") == "custom" else None
+    if target.get("kind") == "custom" and custom is None:
+        raise ValueError("Custom docking target is unavailable.")
     batch_id = job.get("batch_id")
     if batch_id is None:
         if target_id == targets.DEFAULT_TARGET:
             prepare_reference(workdir)
+        elif custom is not None:
+            prepare_custom_reference(custom, workdir)
         else:
             prepare_benchmark_reference(target_id, workdir)
         return
@@ -175,18 +218,24 @@ def use_batch_reference(job: dict, workdir: Path) -> None:
         raise ValueError("Invalid batch identifier.")
     batchdir = jobs.data_dir() / "batches" / batch_id
     files = ["receptor.mol2", "reference.sd", "system.prm"]
-    if target_id != targets.DEFAULT_TARGET:
+    if custom is not None:
+        files.extend([f"source-receptor.{custom['receptor_format']}", f"source-ligand.{custom['ligand_format']}"])
+    elif target_id != targets.DEFAULT_TARGET:
         files.extend(["source-receptor.pdb", "source-ligand.sdf" if target_id == "aa2ar" else "source-ligand.mol2"])
     if (batchdir / "ready").is_file():
-        for name in files:
+        logs = [name for name in ("receptor.log", "reference.log") if (batchdir / name).is_file()]
+        for name in [*files, *logs]:
             shutil.copyfile(batchdir / name, workdir / name)
         return
     if target_id == targets.DEFAULT_TARGET:
         prepare_reference(workdir)
+    elif custom is not None:
+        prepare_custom_reference(custom, workdir)
     else:
         prepare_benchmark_reference(target_id, workdir)
     batchdir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for name in files:
+    logs = [name for name in ("receptor.log", "reference.log") if (workdir / name).is_file()]
+    for name in [*files, *logs]:
         shutil.copyfile(workdir / name, batchdir / name)
     (batchdir / "ready").write_text("prepared\n", encoding="utf-8")
 
@@ -245,15 +294,21 @@ def execute(job: dict) -> dict:
     target = targets.get_target(target_id)
     if target is None:
         raise ValueError("Unknown docking target.")
+    custom = jobs.get_custom_target(target_id) if target.get("kind") == "custom" else None
+    if target.get("kind") == "custom" and custom is None:
+        raise ValueError("Custom docking target is unavailable.")
     result = {
         "name": job["name"],
         "smiles": job["smiles"],
         "score": score,
         "pose_sdf": pose_path.read_text(encoding="utf-8"),
-        "target": "3SXR chain A" if target_id == targets.DEFAULT_TARGET else f"{target['name']} ({target['pdb']})",
+        "target": "3SXR chain A" if target_id == targets.DEFAULT_TARGET else (
+            target["name"] if custom is not None else f"{target['name']} ({target['pdb']})"
+        ),
         "target_id": target_id,
         "reference_ligand": "1N1, chain A; used to define the cavity" if target_id == targets.DEFAULT_TARGET
         else "RCSB 3EML ZMA chain A residue 401; used to define the cavity" if target_id == "aa2ar"
+        else "User-provided reference ligand; used to define the cavity" if custom is not None
         else "DUD-E crystal ligand; used to define the cavity",
         "settings": {
             "docking_runs": 1,
@@ -262,6 +317,8 @@ def execute(job: dict) -> dict:
             "receptor_preparation": (
                 "PDBFixer hydrogens at pH 7.4"
                 if target_id in {targets.DEFAULT_TARGET, "aa2ar"}
+                else "PDBFixer hydrogens at pH 7.4" if custom is not None and custom["preparation"] == "automatic"
+                else "User-prepared MOL2 receptor" if custom is not None
                 else "DUD-E receptor normalized with OpenMM; Open Babel hydrogens"
             ),
             "cavity_radius_angstrom": 6.0,
@@ -284,15 +341,26 @@ def execute(job: dict) -> dict:
     }
     warnings = [
         f"{name}: {warning}"
-        for name in ("cavity.log", "docking.log")
+        for name in ("receptor.log", "reference.log", "cavity.log", "docking.log")
+        if (workdir / name).is_file()
         for warning in tool_warnings((workdir / name).read_text(encoding="utf-8"))
     ]
+    if len(Chem.GetMolFrags(mol)) > 1:
+        warnings.append("Input contains disconnected fragments; their relative geometry and docking score may be misleading.")
     if warnings:
         result["warnings"] = warnings
-        result["limitations"].append("rDock reported warnings; inspect them before interpreting this result.")
-    if target_id in {targets.DEFAULT_TARGET, "aa2ar"}:
+        result["limitations"].append("Inspect the reported warnings before interpreting this result.")
+    if target_id in {targets.DEFAULT_TARGET, "aa2ar"} or (custom is not None and custom["preparation"] == "automatic"):
         result["settings"]["receptor_protonation_pH"] = 7.4
-    if target_id != targets.DEFAULT_TARGET:
+    if custom is not None:
+        receptor_name = f"source-receptor.{custom['receptor_format']}"
+        ligand_name = f"source-ligand.{custom['ligand_format']}"
+        result["input_sha256"][receptor_name.replace(".", "_")] = hashlib.sha256((workdir / receptor_name).read_bytes()).hexdigest()
+        result["input_sha256"][ligand_name.replace(".", "_")] = hashlib.sha256((workdir / ligand_name).read_bytes()).hexdigest()
+        result["input_sha256"]["uploaded_receptor"] = hashlib.sha256(custom["receptor"].encode("utf-8")).hexdigest()
+        result["settings"]["receptor_chain"] = custom["chain"] or "all supplied chains"
+        result["limitations"].append("User-provided receptor and reference ligand require scientific review and must share a coordinate frame.")
+    elif target_id != targets.DEFAULT_TARGET:
         result["input_sha256"]["source_receptor_pdb"] = hashlib.sha256((workdir / "source-receptor.pdb").read_bytes()).hexdigest()
         ligand_name = "source-ligand.sdf" if target_id == "aa2ar" else "source-ligand.mol2"
         result["input_sha256"][ligand_name.replace(".", "_")] = hashlib.sha256((workdir / ligand_name).read_bytes()).hexdigest()
