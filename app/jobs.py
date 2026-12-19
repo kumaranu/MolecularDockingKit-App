@@ -13,7 +13,6 @@ from app import benchmark_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PROJECT_ID = "default"
-MAX_QUEUED_JOBS = 8
 
 
 def data_dir() -> Path:
@@ -36,6 +35,13 @@ def connect() -> sqlite3.Connection:
         """CREATE TABLE IF NOT EXISTS projects (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, compounds TEXT,
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )"""
+    )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS custom_targets (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, receptor TEXT NOT NULL,
+            receptor_format TEXT NOT NULL, ligand TEXT NOT NULL,
+            ligand_format TEXT NOT NULL, preparation TEXT NOT NULL, chain TEXT
         )"""
     )
     columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
@@ -63,6 +69,34 @@ def connect() -> sqlite3.Connection:
     )
     db.commit()
     return db
+
+
+def create_custom_target(
+    name: str, receptor: str, receptor_format: str, ligand: str,
+    ligand_format: str, preparation: str, chain: str | None,
+) -> str:
+    target_id = f"custom-{uuid.uuid4().hex}"
+    with closing(connect()) as db, db:
+        db.execute(
+            """INSERT INTO custom_targets
+               (id, name, receptor, receptor_format, ligand, ligand_format, preparation, chain)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (target_id, name, receptor, receptor_format, ligand, ligand_format, preparation, chain),
+        )
+    return target_id
+
+
+def get_custom_target(target_id: str) -> dict | None:
+    with closing(connect()) as db, db:
+        row = db.execute("SELECT * FROM custom_targets WHERE id = ?", (target_id,)).fetchone()
+    return dict(row) if row is not None else None
+
+
+def list_custom_targets() -> list[dict]:
+    with closing(connect()) as db, db:
+        return [dict(row) for row in db.execute(
+            "SELECT id, name, receptor_format, ligand_format, chain FROM custom_targets ORDER BY rowid"
+        )]
 
 
 def create_project(name: str, target_id: str = "3sxr") -> dict:
@@ -114,11 +148,6 @@ def create_jobs(
         project = db.execute("SELECT target_id FROM projects WHERE id = ?", (project_id,)).fetchone()
         if project is None:
             raise LookupError("Project not found.")
-        count = db.execute(
-            "SELECT count(*) FROM jobs WHERE status IN ('queued', 'running')"
-        ).fetchone()[0]
-        if count + len(compounds) > MAX_QUEUED_JOBS:
-            raise ValueError("Not enough queue space for the entire batch. Wait for jobs to finish.")
         if save_input:
             db.execute(
                 "UPDATE projects SET compounds = ? WHERE id = ?",
@@ -143,7 +172,7 @@ def list_jobs(project_id: str) -> list[dict]:
     with closing(connect()) as db, db:
         rows = db.execute(
             """SELECT id, name, status, created_at, result, error, batch_id
-               FROM jobs WHERE project_id = ? ORDER BY rowid DESC LIMIT 100""",
+               FROM jobs WHERE project_id = ? ORDER BY rowid DESC""",
             (project_id,),
         ).fetchall()
     result = []

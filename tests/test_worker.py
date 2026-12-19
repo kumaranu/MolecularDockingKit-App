@@ -3,7 +3,7 @@ import pytest
 pytest.importorskip("openmm")
 pytest.importorskip("pdbfixer")
 
-from app import worker
+from app import jobs, worker
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
@@ -92,6 +92,17 @@ def test_unsupported_rdock_atom_type_fails(monkeypatch, tmp_path):
         worker.run_tool(["rbcavity"], tmp_path, "cavity.log")
 
 
+def test_openbabel_warning_is_logged_without_blocking(monkeypatch, tmp_path):
+    class Completed:
+        returncode = 0
+        stdout = "Warning: review this conversion"
+        stderr = ""
+
+    monkeypatch.setattr(worker.subprocess, "run", lambda *args, **kwargs: Completed())
+    worker.run_tool(["obabel"], tmp_path, "reference.log")
+    assert "Warning: review this conversion" in (tmp_path / "reference.log").read_text()
+
+
 def test_zinc_receptor_requires_specialized_preparation(monkeypatch, tmp_path):
     receptor = tmp_path / "input.pdb"
     receptor.write_text("HETATM    1 ZN    ZN A   1       0.000   0.000   0.000  1.00  0.00          ZN\nEND\n")
@@ -105,3 +116,58 @@ def test_zinc_receptor_requires_specialized_preparation(monkeypatch, tmp_path):
     workdir.mkdir()
     with pytest.raises(RuntimeError, match="contains zinc"):
         worker.prepare_benchmark_reference("cah2", workdir)
+
+
+def test_custom_prepared_receptor_and_reference_are_preserved_across_batch(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    ligand = Chem.AddHs(Chem.MolFromSmiles("CCO"))
+    assert AllChem.EmbedMolecule(ligand, randomSeed=42) == 0
+    sdf = Chem.MolToMolBlock(ligand) + "\n$$$$\n"
+    receptor = "@<TRIPOS>MOLECULE\nprepared receptor\n@<TRIPOS>ATOM\n"
+    target_id = jobs.create_custom_target("custom", receptor, "mol2", sdf, "sdf", "prepared", None)
+    calls = []
+
+    def convert(command, workdir, log_name):
+        calls.append(command)
+        (workdir / "reference.sd").write_text(sdf)
+        (workdir / log_name).write_text("Warning: review this conversion")
+
+    monkeypatch.setattr(worker, "run_tool", convert)
+    first, second = tmp_path / "first", tmp_path / "second"
+    first.mkdir()
+    second.mkdir()
+    job = {"batch_id": "c" * 32, "target_id": target_id}
+    worker.use_batch_reference(job, first)
+    worker.use_batch_reference(job, second)
+    assert calls == [["obabel", "source-ligand.sdf", "-O", "reference.sd", "-h"]]
+    for path in (first, second):
+        assert (path / "receptor.mol2").read_text() == receptor
+        assert (path / "source-receptor.mol2").read_text() == receptor
+        assert (path / "source-ligand.sdf").read_text() == sdf
+        assert "Warning: review this conversion" in (path / "reference.log").read_text()
+
+
+def test_custom_automatic_preparation_selects_chain(monkeypatch, tmp_path):
+    lines = [
+        line for line in worker.REFERENCE.read_text().splitlines()
+        if line.startswith("ATOM  ") and line[21:22] == "A"
+    ]
+    other_chain = lines[0][:21] + "B" + lines[0][22:]
+    ligand = Chem.AddHs(Chem.MolFromSmiles("CCO"))
+    assert AllChem.EmbedMolecule(ligand, randomSeed=42) == 0
+    sdf = Chem.MolToMolBlock(ligand) + "\n$$$$\n"
+    target = {
+        "receptor": "\n".join([*lines, other_chain, "END"]) + "\n",
+        "receptor_format": "pdb", "ligand": sdf, "ligand_format": "sdf",
+        "preparation": "automatic", "chain": "A",
+    }
+
+    def convert(command, workdir, log_name):
+        if log_name == "reference.log":
+            (workdir / "reference.sd").write_text(sdf)
+
+    monkeypatch.setattr(worker, "run_tool", convert)
+    worker.prepare_custom_reference(target, tmp_path)
+    selected = (tmp_path / "source-receptor.pdb").read_text().splitlines()
+    assert all(line[21:22] == "A" for line in selected if line.startswith("ATOM  "))
+    assert (tmp_path / "receptor_fixed.pdb").is_file()

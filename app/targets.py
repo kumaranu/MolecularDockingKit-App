@@ -11,20 +11,33 @@ DEFAULT_TARGET = "3sxr"
 MAX_INPUT_BYTES = 5 * 1024 * 1024
 
 
+def custom_target_info(target: dict) -> dict[str, str]:
+    return {
+        "id": target["id"], "name": target["name"], "pdb": "Custom",
+        "category": "Custom", "structure_url": "", "kind": "custom",
+        "receptor_format": target["receptor_format"], "ligand_format": target["ligand_format"],
+        "chain": target["chain"] or "",
+    }
+
+
 def get_target(target_id: str) -> dict[str, str] | None:
     if target_id == DEFAULT_TARGET:
         return {
             "id": DEFAULT_TARGET, "name": "BMX kinase", "pdb": "3SXR",
             "category": "Kinase", "structure_url": "https://www.rcsb.org/structure/3SXR",
         }
+    if target_id.startswith("custom-"):
+        target = jobs.get_custom_target(target_id)
+        return custom_target_info(target) if target else None
     return next((case for case in benchmark_cases.list_cases() if case["id"] == target_id), None)
 
 
-def list_targets() -> list[dict[str, str]]:
+def list_targets(*, include_custom: bool = False) -> list[dict[str, str]]:
     default = get_target(DEFAULT_TARGET)
     if default is None:
         raise RuntimeError("Default target is unavailable.")
-    return [default, *benchmark_cases.list_cases()]
+    custom = [custom_target_info(target) for target in jobs.list_custom_targets()] if include_custom else []
+    return [default, *benchmark_cases.list_cases(), *custom]
 
 
 def benchmark_input(target_id: str, filename: str) -> Path:

@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import base64
+import io
+import math
 import os
 from datetime import datetime, timezone
 from importlib.metadata import version
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from rdkit import Chem, rdBase
@@ -30,12 +32,12 @@ EXAMPLE = [
 
 
 class Compound(BaseModel):
-    name: str = Field(min_length=1, max_length=80)
-    smiles: str = Field(min_length=1, max_length=500)
+    name: str = Field(min_length=1)
+    smiles: str = Field(min_length=1)
 
 
 class AnalysisRequest(BaseModel):
-    compounds: Annotated[list[Compound], Field(min_length=1, max_length=8)]
+    compounds: Annotated[list[Compound], Field(min_length=1)]
     similarity: bool = True
     target_id: str = "3sxr"
 
@@ -50,11 +52,21 @@ class ProjectRequest(BaseModel):
 
 
 class ProjectCompounds(BaseModel):
-    compounds: Annotated[list[Compound], Field(max_length=8)]
+    compounds: list[Compound]
 
 
 class DockingBatch(BaseModel):
-    compounds: Annotated[list[Compound], Field(min_length=1, max_length=8)]
+    compounds: Annotated[list[Compound], Field(min_length=1)]
+
+
+class CustomTargetRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    receptor: str = Field(min_length=1)
+    receptor_format: Literal["pdb", "mol2"]
+    ligand: str = Field(min_length=1)
+    ligand_format: Literal["sdf", "mol2"]
+    preparation: Literal["automatic", "prepared"]
+    chain: str | None = Field(default=None, max_length=1)
 
 
 def require_local_jobs() -> None:
@@ -88,14 +100,63 @@ def benchmark_case_catalog() -> list[dict[str, str]]:
 
 @app.get("/api/targets")
 def target_catalog() -> list[dict[str, str]]:
-    return targets.list_targets()
+    return targets.list_targets(include_custom=os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1")
+
+
+@app.post("/api/targets/custom", status_code=201)
+def create_custom_target(request: CustomTargetRequest) -> dict:
+    require_local_jobs()
+    name = request.name.strip()
+    if not name or not name.isprintable():
+        raise HTTPException(422, "A printable target name is required.")
+    if request.preparation == "automatic":
+        if request.receptor_format != "pdb":
+            raise HTTPException(422, "Automatic preparation requires a PDB receptor.")
+        atoms = [line for line in request.receptor.splitlines() if line.startswith(("ATOM  ", "HETATM"))]
+        if not atoms:
+            raise HTTPException(422, "The receptor PDB contains no atoms.")
+        if request.chain and not any(line[21:22] == request.chain for line in atoms):
+            raise HTTPException(422, "The selected chain was not found in the receptor.")
+    else:
+        if request.receptor_format != "mol2" or request.chain:
+            raise HTTPException(422, "Prepared receptors must be MOL2 files with chains selected beforehand.")
+        if "@<TRIPOS>MOLECULE" not in request.receptor or "@<TRIPOS>ATOM" not in request.receptor:
+            raise HTTPException(422, "The prepared receptor is not a MOL2 file.")
+    if request.ligand_format == "sdf":
+        supplier = Chem.ForwardSDMolSupplier(io.BytesIO(request.ligand.encode()), removeHs=False)
+        molecules = list(supplier)
+    else:
+        molecules = [Chem.MolFromMol2Block(request.ligand, sanitize=False, removeHs=False)]
+    if len(molecules) != 1 or molecules[0] is None or molecules[0].GetNumConformers() != 1:
+        raise HTTPException(422, "Provide one reference ligand with 3D coordinates in SDF or MOL2 format.")
+    conformer = molecules[0].GetConformer()
+    if not conformer.Is3D() or not all(
+        math.isfinite(value) for position in conformer.GetPositions() for value in position
+    ):
+        raise HTTPException(422, "The reference ligand must have finite 3D coordinates.")
+    target_id = jobs.create_custom_target(
+        name, request.receptor, request.receptor_format, request.ligand,
+        request.ligand_format, request.preparation, request.chain or None,
+    )
+    target = targets.get_target(target_id)
+    if target is None:
+        raise RuntimeError("The newly created target could not be read.")
+    return target
 
 
 @app.get("/api/targets/{target_id}/input/{kind}")
-def target_input(target_id: str, kind: str) -> FileResponse:
+def target_input(target_id: str, kind: str) -> Response:
     require_local_jobs()
-    if targets.get_target(target_id) is None:
+    target = targets.get_target(target_id)
+    if target is None:
         raise HTTPException(404, "Target not found.")
+    if target.get("kind") == "custom":
+        if kind not in {"receptor", "ligand"}:
+            raise HTTPException(404, "Target input not available.")
+        custom = jobs.get_custom_target(target_id)
+        if custom is None:
+            raise HTTPException(404, "Target not found.")
+        return PlainTextResponse(custom[kind])
     if target_id == targets.DEFAULT_TARGET and kind == "receptor":
         return FileResponse(ROOT / "static" / "3sxr.pdb", media_type="text/plain")
     filenames = {"receptor": "receptor.pdb", "ligand": "reference.sdf" if target_id == "aa2ar" else "crystal_ligand.mol2"}
@@ -115,6 +176,8 @@ def target_example_compounds(target_id: str) -> dict:
         return {"compounds": EXAMPLE, "source": "Bundled example compounds"}
     if targets.get_target(target_id) is None:
         raise HTTPException(404, "Target not found.")
+    if target_id.startswith("custom-"):
+        raise HTTPException(404, "Custom targets have no example compounds.")
     try:
         text = targets.benchmark_input(target_id, "actives_final.ism").read_text(encoding="utf-8")
     except (OSError, ValueError, UnicodeError) as exc:
@@ -180,8 +243,6 @@ def validate_docking_compound(compound: Compound) -> dict:
     mol = Chem.MolFromSmiles(smiles)
     if not name or not name.isprintable() or mol is None:
         raise HTTPException(422, f"Compound {name or '(unnamed)'}: a printable name and valid SMILES are required.")
-    if mol.GetNumAtoms() > 100 or len(Chem.GetMolFrags(mol)) != 1:
-        raise HTTPException(422, f"Compound {name}: use one molecule with at most 100 atoms; salts and mixtures are not supported.")
     return {"name": name, "smiles": smiles}
 
 
@@ -193,8 +254,6 @@ def submit_docking_batch(project_id: str, request: DockingBatch) -> dict:
         batch_id, job_ids = jobs.create_jobs(project_id, compounds)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(429, str(exc)) from exc
     return {"batch_id": batch_id, "job_ids": job_ids, "status": "queued"}
 
 
@@ -202,10 +261,7 @@ def submit_docking_batch(project_id: str, request: DockingBatch) -> dict:
 def submit_docking(request: DockingRequest) -> dict:
     require_local_jobs()
     compound = validate_docking_compound(request.compound)
-    try:
-        job_id = jobs.create_job(compound["name"], compound["smiles"])
-    except ValueError as exc:
-        raise HTTPException(429, str(exc)) from exc
+    job_id = jobs.create_job(compound["name"], compound["smiles"])
     return {"id": job_id, "status": "queued"}
 
 
@@ -228,7 +284,9 @@ def docking_job_receptor(job_id: str) -> FileResponse:
         return FileResponse(ROOT / "static" / "3sxr.pdb", media_type="text/plain")
     if len(job_id) != 32 or any(ch not in "0123456789abcdef" for ch in job_id):
         raise HTTPException(404, "Job receptor not available.")
-    path = jobs.data_dir() / "jobs" / job_id / "source-receptor.pdb"
+    custom = jobs.get_custom_target(job["target_id"]) if job["target_id"].startswith("custom-") else None
+    receptor_format = custom["receptor_format"] if custom is not None else "pdb"
+    path = jobs.data_dir() / "jobs" / job_id / f"source-receptor.{receptor_format}"
     if not path.is_file():
         raise HTTPException(404, "Job receptor not available.")
     return FileResponse(path, media_type="text/plain")
@@ -236,6 +294,8 @@ def docking_job_receptor(job_id: str) -> FileResponse:
 
 @app.post("/api/analysis")
 def analyze(request: AnalysisRequest) -> dict:
+    if request.target_id.startswith("custom-"):
+        require_local_jobs()
     target = targets.get_target(request.target_id)
     if target is None:
         raise HTTPException(422, "Select a known target.")
@@ -282,7 +342,11 @@ def analyze(request: AnalysisRequest) -> dict:
     return {
         "status": "completed",
         "created_at": datetime.now(timezone.utc).isoformat(),
-        "target": f"{target['name']}, PDB {target['pdb']} (reference only; no docking performed)",
+        "target": (
+            f"{target['name']} (reference only; no docking performed)"
+            if target.get("kind") == "custom"
+            else f"{target['name']}, PDB {target['pdb']} (reference only; no docking performed)"
+        ),
         "settings": {
             "descriptors": "RDKit / MolecularDockingKit",
             "lipinski_pass": "at most one violation",
