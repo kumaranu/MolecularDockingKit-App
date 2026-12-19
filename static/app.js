@@ -40,6 +40,10 @@ function resetExample() {
 
 async function loadTargetExamples() {
   if (projectDirty && !confirm("Replace unsaved compound changes?")) return;
+  if (currentTargetId.startsWith("custom-")) {
+    byId("run-status").textContent = "Custom targets have no example compounds. Enter or import your compounds.";
+    return;
+  }
   if (currentTargetId === "3sxr") {
     resetExample();
     return;
@@ -59,7 +63,7 @@ async function loadTargetExamples() {
 
 function readCompounds(allowEmpty = false) {
   const lines = byId("compounds").value.split(/\r?\n/).filter((line) => line.trim());
-  if ((!allowEmpty && !lines.length) || lines.length > 8) throw new Error("Enter between 1 and 8 compounds.");
+  if (!allowEmpty && !lines.length) throw new Error("Enter at least one compound.");
   return lines.map((line, index) => {
     let separator = line.indexOf("\t");
     if (separator < 0) separator = line.indexOf(",");
@@ -99,14 +103,13 @@ async function importCompounds(event) {
   const file = event.target.files[0];
   if (!file) return;
   try {
-    if (file.size > 65536) throw new Error("Compound files must be 64 KB or smaller.");
     const text = (await file.text()).replace(/^\uFEFF/, "");
     const lines = text.split(/\r?\n/).filter((line) => line.trim());
     const rows = lines.map((line) => line.includes("\t")
       ? line.split("\t").map((part) => part.trim())
       : parseCsvRow(line));
     if (rows[0]?.length === 2 && rows[0][0].toLowerCase() === "name" && rows[0][1].toLowerCase() === "smiles") rows.shift();
-    if (!rows.length || rows.length > 8) throw new Error("Import between 1 and 8 compounds.");
+    if (!rows.length) throw new Error("Import at least one compound.");
     if (rows.some((row) => row.length !== 2 || !row[0] || !row[1])) throw new Error("Each row needs a name and a SMILES.");
     byId("compounds").value = rows.map(([name, smiles]) => `${name}\t${smiles}`).join("\n");
     markProjectDirty();
@@ -245,15 +248,18 @@ async function showDockingPose(pose, jobId, projectId, targetId) {
     if (!window.$3Dmol) throw new Error("3D viewer library could not be loaded.");
     const response = await fetch(`/api/docking/jobs/${jobId}/receptor`);
     if (!response.ok) throw new Error("Reference structure could not be loaded.");
-    const pdb = await response.text();
+    const receptor = await response.text();
     if (jobId !== selectedJobId || projectId !== currentProjectId) return;
     byId("pose-viewer").replaceChildren();
     const viewer = $3Dmol.createViewer(byId("pose-viewer"), { backgroundColor: "#f0f5f6" });
-    viewer.addModel(pdb, "pdb");
+    const target = targetCatalog.find((item) => item.id === targetId);
+    const receptorFormat = target?.receptor_format || "pdb";
+    viewer.addModel(receptor, receptorFormat);
     viewer.addModel(pose, "sdf");
     viewer.setStyle({}, {});
-    const protein = targetId === "3sxr" ? { model: 0, chain: "A", hetflag: false } : { model: 0, hetflag: false };
-    viewer.setStyle(protein, { cartoon: { color: "spectrum" } });
+    const protein = receptorFormat === "mol2" ? { model: 0 }
+      : targetId === "3sxr" ? { model: 0, chain: "A", hetflag: false } : { model: 0, hetflag: false };
+    viewer.setStyle(protein, receptorFormat === "mol2" ? { stick: { color: "lightgrey" } } : { cartoon: { color: "spectrum" } });
     viewer.setStyle({ model: 1 }, { stick: { colorscheme: "orangeCarbon", radius: 0.22 } });
     viewer.zoomTo(protein);
     viewer.render();
@@ -269,9 +275,10 @@ function setProjectBusy(busy) {
   for (const id of ["compounds", "compound-file", "load-example"]) {
     byId(id).disabled = busy;
   }
-  for (const id of ["project-select", "new-project", "new-target", "create-project"]) {
+  for (const id of ["project-select", "new-project", "new-target", "create-project", "custom-name", "custom-preparation", "custom-receptor", "custom-ligand", "create-target"]) {
     byId(id).disabled = busy || !workspaceEnabled;
   }
+  byId("custom-chain").disabled = busy || !workspaceEnabled || byId("custom-preparation").value === "prepared";
   for (const id of ["save-compounds", "dock"]) {
     byId(id).disabled = busy || !workspaceEnabled || !currentProjectId;
   }
@@ -343,6 +350,53 @@ async function createProject() {
   }
 }
 
+async function loadTargets(selectedId = null) {
+  targetCatalog = await requestJson("/api/targets");
+  const select = byId("new-target");
+  const previous = selectedId || select.value;
+  select.replaceChildren();
+  for (const target of targetCatalog) {
+    const option = document.createElement("option");
+    option.value = target.id;
+    option.textContent = target.kind === "custom" ? `${target.name} (custom)` : `${target.name} (${target.pdb})`;
+    select.appendChild(option);
+  }
+  if (targetCatalog.some((target) => target.id === previous)) select.value = previous;
+}
+
+async function createTarget() {
+  try {
+    const name = byId("custom-name").value.trim();
+    const preparation = byId("custom-preparation").value;
+    const receptor = byId("custom-receptor").files[0];
+    const ligand = byId("custom-ligand").files[0];
+    if (!name || !receptor || !ligand) throw new Error("Enter a target name and choose both files.");
+    const receptorFormat = receptor.name.split(".").pop().toLowerCase();
+    const ligandExtension = ligand.name.split(".").pop().toLowerCase();
+    const ligandFormat = ligandExtension === "sd" ? "sdf" : ligandExtension;
+    if ((preparation === "automatic" && receptorFormat !== "pdb") || (preparation === "prepared" && receptorFormat !== "mol2")) {
+      throw new Error("Use PDB for automatic preparation or MOL2 for a prepared receptor.");
+    }
+    if (!["sdf", "mol2"].includes(ligandFormat)) throw new Error("The reference ligand must be SDF or MOL2.");
+    setProjectBusy(true);
+    const target = await requestJson("/api/targets/custom", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name, preparation, receptor_format: receptorFormat, ligand_format: ligandFormat,
+        receptor: await receptor.text(), ligand: await ligand.text(),
+        chain: preparation === "automatic" ? byId("custom-chain").value || null : null,
+      }),
+    });
+    await loadTargets(target.id);
+    byId("project-status").textContent = `Target "${target.name}" added. Enter a project name and select Create project.`;
+  } catch (error) {
+    byId("project-status").textContent = `Could not add target: ${error.message}`;
+  } finally {
+    setProjectBusy(false);
+  }
+}
+
 async function saveCompounds() {
   try {
     const compounds = readCompounds(true);
@@ -379,7 +433,7 @@ async function showJob(jobId) {
         byId("docking-summary").textContent += ` · reference-pose heavy-atom RMSD ${job.result.redocking.heavy_atom_rmsd_angstrom.toFixed(2)} Å (not blind)`;
       }
       if (job.result.warnings?.length) {
-        byId("docking-status").textContent += ` · Engine warnings: ${job.result.warnings.join("; ")}`;
+        byId("docking-status").textContent += ` · Warnings: ${job.result.warnings.join("; ")}`;
       }
       byId("docking-result").hidden = false;
       await showDockingPose(job.result.pose_sdf, jobId, projectId, job.target_id);
@@ -452,12 +506,13 @@ async function runDocking() {
 function updateTarget() {
   const target = targetCatalog.find((item) => item.id === currentTargetId);
   if (!target) throw new Error("The project target is unavailable.");
-  byId("target-title").textContent = `${target.name} / ${target.pdb}`;
-  byId("target-reference").textContent = `${currentTargetId === "3sxr" ? "RCSB PDB" : "DUD-E / RCSB PDB"} · ${target.pdb}`;
-  byId("target-ligand").textContent = currentTargetId === "3sxr" ? "Dasatinib · 1N1" : currentTargetId === "aa2ar" ? "RCSB 3EML · ZMA" : "DUD-E crystal ligand";
+  byId("target-title").textContent = target.kind === "custom" ? target.name : `${target.name} / ${target.pdb}`;
+  byId("target-reference").textContent = target.kind === "custom" ? "User-provided structure" : `${currentTargetId === "3sxr" ? "RCSB PDB" : "DUD-E / RCSB PDB"} · ${target.pdb}`;
+  byId("target-ligand").textContent = target.kind === "custom" ? "User-provided reference ligand" : currentTargetId === "3sxr" ? "Dasatinib · 1N1" : currentTargetId === "aa2ar" ? "RCSB 3EML · ZMA" : "DUD-E crystal ligand";
   byId("overview-target").textContent = target.name;
   byId("overview-reference").textContent = target.pdb;
-  byId("target-source").href = target.structure_url;
+  byId("target-source").hidden = target.kind === "custom";
+  if (target.structure_url) byId("target-source").href = target.structure_url;
   initViewer(currentTargetId);
 }
 
@@ -471,7 +526,9 @@ async function initViewer(targetId) {
     const url = targetId === "3sxr" ? "/static/3sxr.pdb" : `/api/targets/${targetId}/input/receptor`;
     const response = await fetch(url);
     if (!response.ok) throw new Error("Reference structure could not be loaded.");
-    const pdb = await response.text();
+    const receptor = await response.text();
+    const target = targetCatalog.find((item) => item.id === targetId);
+    const receptorFormat = target?.receptor_format || "pdb";
     let ligand = null;
     if (targetId !== "3sxr") {
       const reference = await fetch(`/api/targets/${targetId}/input/ligand`);
@@ -480,12 +537,14 @@ async function initViewer(targetId) {
     }
     if (targetId !== currentTargetId) return;
     const viewer = $3Dmol.createViewer(byId("viewer"), { backgroundColor: "#f0f5f6" });
-    viewer.addModel(pdb, "pdb");
-    if (ligand) viewer.addModel(ligand, targetId === "aa2ar" ? "sdf" : "mol2");
+    viewer.addModel(receptor, receptorFormat);
+    if (ligand) viewer.addModel(ligand, target?.ligand_format || (targetId === "aa2ar" ? "sdf" : "mol2"));
     viewer.setStyle({}, {});
-    viewer.setStyle({ model: 0, hetflag: false }, { cartoon: { color: "spectrum" } });
+    const protein = receptorFormat === "mol2" ? { model: 0 }
+      : target?.chain ? { model: 0, chain: target.chain, hetflag: false } : { model: 0, hetflag: false };
+    viewer.setStyle(protein, receptorFormat === "mol2" ? { stick: { color: "lightgrey" } } : { cartoon: { color: "spectrum" } });
     viewer.setStyle(targetId === "3sxr" ? { resn: "1N1" } : { model: 1 }, { stick: { colorscheme: "orangeCarbon", radius: 0.22 } });
-    viewer.zoomTo({ model: 0, hetflag: false });
+    viewer.zoomTo(protein);
     viewer.render();
     status.hidden = true;
   } catch (error) {
@@ -496,13 +555,7 @@ async function initViewer(targetId) {
 async function initialize() {
   byId("run").disabled = true;
   try {
-    targetCatalog = await requestJson("/api/targets");
-    for (const target of targetCatalog) {
-      const option = document.createElement("option");
-      option.value = target.id;
-      option.textContent = `${target.name} (${target.pdb})`;
-      byId("new-target").appendChild(option);
-    }
+    await loadTargets();
   } catch (error) {
     byId("project-status").textContent = `Could not load targets: ${error.message}`;
   }
@@ -554,6 +607,10 @@ byId("compounds").addEventListener("input", markProjectDirty);
 byId("compound-file").addEventListener("change", importCompounds);
 byId("save-compounds").addEventListener("click", saveCompounds);
 byId("create-project").addEventListener("click", createProject);
+byId("create-target").addEventListener("click", createTarget);
+byId("custom-preparation").addEventListener("change", () => {
+  byId("custom-chain").disabled = byId("custom-preparation").value === "prepared";
+});
 byId("refresh-jobs").addEventListener("click", refreshHistory);
 byId("project-select").addEventListener("change", async (event) => {
   const previous = currentProjectId;

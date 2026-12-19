@@ -32,6 +32,19 @@
             <label for="new-target">NEW PROJECT TARGET</label>
             <select id="new-target" disabled></select>
           </div>
+          <details>
+            <summary>Add a custom target</summary>
+            <p class="target-intro">Provide a receptor and one 3D reference ligand in the same coordinate frame. The reference ligand defines the docking site.</p>
+            <div class="project-controls">
+              <label for="custom-name">TARGET NAME</label><input id="custom-name" type="text" maxlength="80" disabled>
+              <label for="custom-preparation">RECEPTOR PREPARATION</label><select id="custom-preparation" disabled><option value="automatic">Prepare PDB automatically</option><option value="prepared">Use prepared MOL2</option></select>
+              <label for="custom-receptor">RECEPTOR FILE</label><input id="custom-receptor" type="file" accept=".pdb,.mol2" disabled>
+              <label for="custom-chain">PDB CHAIN (OPTIONAL)</label><input id="custom-chain" type="text" maxlength="1" placeholder="Leave blank for all chains" disabled>
+              <label for="custom-ligand">REFERENCE LIGAND (SDF / MOL2)</label><input id="custom-ligand" type="file" accept=".sdf,.sd,.mol2" disabled>
+            </div>
+            <p class="target-intro">Automatic preparation adds hydrogens at pH 7.4 and may require manual preparation. Select chains before uploading a prepared MOL2. Review all inputs and results.</p>
+            <button id="create-target" class="secondary-button" type="button" disabled>Add target</button>
+          </details>
           <div id="project-status" role="status" aria-live="polite">Checking local workspace…</div>
         </article>
         <article class="card results-card">
@@ -49,7 +62,7 @@
         </article>
         <article class="card analysis-card">
           <div class="section-header"><div><div class="overline">02 &nbsp; COMPOUND SET</div><h2>Compare compounds</h2><p>Enter one compound per line: name, then SMILES separated by a tab or comma.</p></div><button id="load-example" class="text-button" type="button">Load target examples ↺</button></div>
-          <label for="compounds">COMPOUNDS <span>Up to 8 · 150 atoms each</span></label>
+          <label for="compounds">COMPOUNDS <span>Comparison: up to 150 atoms each</span></label>
           <textarea id="compounds" spellcheck="false" rows="6"></textarea>
           <div class="compound-actions"><label for="compound-file" class="file-label">Import CSV / TSV / text</label><input id="compound-file" type="file" accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain"><button id="save-compounds" class="secondary-button" type="button" disabled>Save to project</button></div>
           <div class="analysis-footer"><label class="checkbox"><input type="checkbox" id="similarity" checked><span>Calculate similarity to the first compound</span></label><button id="run" class="primary-button" type="button">Run comparison <span>→</span></button></div>
@@ -71,7 +84,7 @@
           <div class="section-header"><div><div class="overline">04 &nbsp; PROJECT HISTORY</div><h2>Docking jobs</h2><p>Each compound runs separately; select a completed job to inspect its pose and export results.</p></div><button id="refresh-jobs" class="secondary-button" type="button" disabled>Refresh</button></div>
           <div id="history-status" role="status">Select a project to view jobs.</div>
           <div class="table-wrap"><table class="job-table"><thead><tr><th>COMPOUND</th><th>STATUS</th><th>SCORE</th><th>CREATED (UTC)</th><th></th></tr></thead><tbody id="job-history"></tbody></table></div>
-          <div class="results-foot">Scores are unvalidated and not measured affinities. Showing the most recent 100 jobs in this project.</div>
+          <div class="results-foot">Scores are unvalidated and not measured affinities.</div>
         </article>
         <article class="card results-card" id="results-section" hidden>
           <div class="section-header"><div><div class="overline">05 &nbsp; COMPARISON RESULTS</div><h2>Compound overview</h2><p>Calculated descriptors and similarity. These are not activity predictions.</p></div><button id="download" class="secondary-button" type="button">↓ &nbsp; Export JSON</button></div>
