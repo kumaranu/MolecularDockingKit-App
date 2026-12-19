@@ -244,6 +244,7 @@ function downloadJson(data, filename) {
 async function showDockingPose(pose, jobId, projectId, targetId) {
   const status = byId("pose-status");
   status.hidden = false;
+  status.textContent = "Loading predicted pose…";
   try {
     if (!window.$3Dmol) throw new Error("3D viewer library could not be loaded.");
     const response = await fetch(`/api/docking/jobs/${jobId}/receptor`);
@@ -311,7 +312,6 @@ async function loadProject(projectId, jobId = null) {
     currentProjectId = project.id;
     currentTargetId = project.target_id;
     byId("project-select").value = project.id;
-    byId("project-title").textContent = project.name;
     updateTarget();
     const compounds = project.compounds === null ? exampleCompounds : project.compounds;
     byId("compounds").value = compounds.map((c) => `${c.name}\t${c.smiles}`).join("\n");
@@ -323,6 +323,7 @@ async function loadProject(projectId, jobId = null) {
     byId("results-section").hidden = true;
     byId("docking-result").hidden = true;
     byId("docking-status").textContent = "";
+    byId("submission-status").textContent = "";
     byId("project-status").textContent = `Project "${project.name}" loaded.`;
     setLocation(jobId);
     await refreshHistory();
@@ -413,6 +414,60 @@ async function saveCompounds() {
   }
 }
 
+function renderMetadata(id, entries) {
+  const container = byId(id);
+  container.replaceChildren();
+  for (const [label, value] of entries) {
+    const row = document.createElement("div");
+    const term = document.createElement("dt");
+    const description = document.createElement("dd");
+    term.textContent = label;
+    description.textContent = value === undefined || value === null || value === "" ? "Not recorded" : String(value);
+    row.append(term, description);
+    container.appendChild(row);
+  }
+}
+
+function renderDockingDetails(job) {
+  const result = job.result;
+  const settings = result.settings || {};
+  const versions = Object.entries(result.versions || {});
+  const hashes = Object.entries(result.input_sha256 || {});
+  renderMetadata("docking-metadata", [
+    ["Target", result.target],
+    ["Reference ligand", result.reference_ligand],
+    ["Receptor preparation", settings.receptor_preparation],
+    ["Protocol", settings.protocol],
+    ["Docking runs", settings.docking_runs],
+    ["Cavity radius (Å)", settings.cavity_radius_angstrom],
+  ]);
+  const provenance = [
+    ["Job ID", job.id],
+    ["Created (UTC)", job.created_at],
+    ...Object.entries(settings).map(([key, value]) => [`Setting: ${key.replaceAll("_", " ")}`, value]),
+    ...(versions.length ? versions.map(([key, value]) => [`Version: ${key}`, value]) : [["Software versions", null]]),
+    ...(hashes.length ? hashes.map(([key, value]) => [`SHA-256: ${key.replaceAll("_", " ")}`, value]) : [["Input hashes", null]]),
+  ];
+  if (result.redocking) provenance.push(["Redocking method", result.redocking.method], ["Redocking limitation", result.redocking.limitations]);
+  renderMetadata("docking-provenance", provenance);
+  const limitations = byId("docking-limitations");
+  limitations.replaceChildren();
+  for (const limitation of result.limitations?.length ? result.limitations : ["Not recorded"]) {
+    const item = document.createElement("li");
+    item.textContent = limitation;
+    limitations.appendChild(item);
+  }
+  const warnings = result.warnings || [];
+  byId("docking-warnings").hidden = warnings.length === 0;
+  const warningList = byId("docking-warning-list");
+  warningList.replaceChildren();
+  for (const warning of warnings) {
+    const item = document.createElement("li");
+    item.textContent = warning;
+    warningList.appendChild(item);
+  }
+}
+
 async function showJob(jobId) {
   const projectId = currentProjectId;
   selectedJobId = jobId;
@@ -428,13 +483,11 @@ async function showJob(jobId) {
     byId("docking-status").textContent = `Job ${job.id}: ${job.status}${job.status === "queued" ? " · ensure the local worker is running" : ""}${job.error ? ` · ${job.error}` : ""}`;
     if (job.status === "completed") {
       lastDockingResult = job;
-      byId("docking-summary").textContent = `${job.result.name} · rDock score ${job.result.score.toFixed(3)} · 1 docking run`;
+      byId("docking-summary").textContent = `${job.result.name} · rDock score ${job.result.score.toFixed(3)}`;
       if (job.result.redocking) {
         byId("docking-summary").textContent += ` · reference-pose heavy-atom RMSD ${job.result.redocking.heavy_atom_rmsd_angstrom.toFixed(2)} Å (not blind)`;
       }
-      if (job.result.warnings?.length) {
-        byId("docking-status").textContent += ` · Warnings: ${job.result.warnings.join("; ")}`;
-      }
+      renderDockingDetails(job);
       byId("docking-result").hidden = false;
       await showDockingPose(job.result.pose_sdf, jobId, projectId, job.target_id);
     }
@@ -486,18 +539,19 @@ async function runDocking() {
   try {
     const compounds = readCompounds();
     setProjectBusy(true);
+    byId("submission-status").textContent = "Submitting docking jobs…";
     const submitted = await requestJson(`/api/projects/${currentProjectId}/docking/jobs`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ compounds }),
     });
     projectDirty = false;
     byId("project-status").textContent = "Compounds saved to this project.";
-    byId("docking-status").textContent = `Queued ${submitted.job_ids.length} job(s).`;
+    byId("submission-status").textContent = `Queued ${submitted.job_ids.length} job(s).`;
     selectedJobId = submitted.job_ids[0];
     selectedJobState = null;
     setLocation(selectedJobId);
     await refreshHistory();
   } catch (error) {
-    byId("docking-status").textContent = `Docking unavailable: ${error.message}`;
+    byId("submission-status").textContent = `Docking unavailable: ${error.message}`;
   } finally {
     setProjectBusy(false);
   }
@@ -509,11 +563,9 @@ function updateTarget() {
   byId("target-title").textContent = target.kind === "custom" ? target.name : `${target.name} / ${target.pdb}`;
   byId("target-reference").textContent = target.kind === "custom" ? "User-provided structure" : `${currentTargetId === "3sxr" ? "RCSB PDB" : "DUD-E / RCSB PDB"} · ${target.pdb}`;
   byId("target-ligand").textContent = target.kind === "custom" ? "User-provided reference ligand" : currentTargetId === "3sxr" ? "Dasatinib · 1N1" : currentTargetId === "aa2ar" ? "RCSB 3EML · ZMA" : "DUD-E crystal ligand";
-  byId("overview-target").textContent = target.name;
-  byId("overview-reference").textContent = target.pdb;
   byId("target-source").hidden = target.kind === "custom";
   if (target.structure_url) byId("target-source").href = target.structure_url;
-  initViewer(currentTargetId);
+  if (byId("reference-details").open) initViewer(currentTargetId);
 }
 
 async function initViewer(targetId) {
@@ -612,6 +664,9 @@ byId("custom-preparation").addEventListener("change", () => {
   byId("custom-chain").disabled = byId("custom-preparation").value === "prepared";
 });
 byId("refresh-jobs").addEventListener("click", refreshHistory);
+byId("reference-details").addEventListener("toggle", () => {
+  if (byId("reference-details").open) initViewer(currentTargetId);
+});
 byId("project-select").addEventListener("change", async (event) => {
   const previous = currentProjectId;
   const next = event.target.value;
