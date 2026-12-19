@@ -2,6 +2,8 @@ import json
 import sqlite3
 
 from fastapi.testclient import TestClient
+from rdkit import Chem
+from rdkit.Chem import AllChem
 
 from app.main import app
 from app import jobs
@@ -33,8 +35,8 @@ def test_optional_similarity_and_invalid_inputs():
     assert invalid.status_code == 422
     assert "invalid SMILES" in invalid.json()["detail"]
     assert client.post("/api/analysis", json={"compounds": []}).status_code == 422
-    too_many = [{"name": "ethanol", "smiles": "CCO"}] * 9
-    assert client.post("/api/analysis", json={"compounds": too_many}).status_code == 422
+    many = [{"name": "ethanol", "smiles": "CCO"}] * 9
+    assert client.post("/api/analysis", json={"compounds": many}).status_code == 200
 
 
 def test_example_page_and_reference_structure_are_served():
@@ -76,15 +78,17 @@ def test_local_docking_requires_opt_in_and_tracks_job(monkeypatch, tmp_path):
     assert client.get("/api/docking/jobs/not-a-job").status_code == 404
 
 
-def test_local_docking_rejects_mixtures_and_caps_queue(monkeypatch, tmp_path):
+def test_local_docking_accepts_larger_batches_and_disconnected_compounds(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
     payload = {"compound": {"name": "Salt", "smiles": "[Na+].[Cl-]"}}
-    assert client.post("/api/docking/jobs", json=payload).status_code == 422
+    assert client.post("/api/docking/jobs", json=payload).status_code == 202
     payload = {"compound": {"name": "Ethanol", "smiles": "CCO"}}
     for _ in range(8):
         assert client.post("/api/docking/jobs", json=payload).status_code == 202
-    assert client.post("/api/docking/jobs", json=payload).status_code == 429
+    assert client.post("/api/docking/jobs", json=payload).status_code == 202
+    large = {"compound": {"name": "Long chain", "smiles": "C" * 101}}
+    assert client.post("/api/docking/jobs", json=large).status_code == 202
 
 
 def test_interrupted_jobs_fail_without_affecting_queued_jobs(monkeypatch, tmp_path):
@@ -120,18 +124,29 @@ def test_projects_save_compounds_and_isolate_batch_history(monkeypatch, tmp_path
     assert next(item for item in client.get(f"/api/projects/{project_id}/jobs").json() if item["id"] == job_id)["score"] == -12.3
 
 
-def test_batch_validation_and_queue_limit_are_atomic(monkeypatch, tmp_path):
+def test_batch_validation_is_atomic(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
     good = {"name": "ethanol", "smiles": "CCO"}
-    bad = {"name": "salt", "smiles": "[Na+].[Cl-]"}
+    bad = {"name": "invalid", "smiles": "not-smiles"}
     url = "/api/projects/default/docking/jobs"
     assert client.post(url, json={"compounds": [good, bad]}).status_code == 422
     assert client.get("/api/projects/default/jobs").json() == []
     assert client.post(url, json={"compounds": [good] * 7}).status_code == 202
-    assert client.post(url, json={"compounds": [good] * 2}).status_code == 429
-    assert len(client.get("/api/projects/default/jobs").json()) == 7
+    assert client.post(url, json={"compounds": [good] * 2}).status_code == 202
+    assert len(client.get("/api/projects/default/jobs").json()) == 9
     assert client.post("/api/projects/missing/docking/jobs", json={"compounds": [good]}).status_code == 404
+
+
+def test_job_history_includes_large_batches(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    compounds = [{"name": f"compound {i}", "smiles": "CCO"} for i in range(101)]
+    response = client.post("/api/projects/default/docking/jobs", json={"compounds": compounds})
+    assert response.status_code == 202
+    history = client.get("/api/projects/default/jobs").json()
+    assert len(history) == 101
+    assert {job["id"] for job in history} == set(response.json()["job_ids"])
 
 
 def test_old_jobs_are_preserved_in_default_project(monkeypatch, tmp_path):
@@ -205,3 +220,62 @@ def test_analysis_reports_selected_reference_target():
     assert client.post("/api/analysis", json={
         "compounds": [{"name": "ethanol", "smiles": "CCO"}], "target_id": "missing",
     }).status_code == 422
+
+
+def custom_target_payload():
+    ligand = Chem.AddHs(Chem.MolFromSmiles("CCO"))
+    assert AllChem.EmbedMolecule(ligand, randomSeed=42) == 0
+    return {
+        "name": "Custom receptor",
+        "receptor": "ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00           C\nEND\n",
+        "receptor_format": "pdb",
+        "ligand": Chem.MolToMolBlock(ligand) + "\n$$$$\n",
+        "ligand_format": "sdf",
+        "preparation": "automatic",
+        "chain": "A",
+    }
+
+
+def test_custom_target_project_and_jobs_are_persistent_and_local(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    payload = custom_target_payload()
+    monkeypatch.delenv("MDK_ENABLE_LOCAL_JOBS", raising=False)
+    assert client.post("/api/targets/custom", json=payload).status_code == 503
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    response = client.post("/api/targets/custom", json=payload)
+    assert response.status_code == 201
+    target_id = response.json()["id"]
+    assert target_id in [target["id"] for target in client.get("/api/targets").json()]
+    assert client.get(f"/api/targets/{target_id}/input/receptor").text == payload["receptor"]
+    project = client.post("/api/projects", json={"name": "Custom", "target_id": target_id}).json()
+    batch = client.post(f"/api/projects/{project['id']}/docking/jobs", json={
+        "compounds": [{"name": "ethanol", "smiles": "CCO"}] * 9,
+    })
+    assert batch.status_code == 202
+    assert jobs.claim_job()["target_id"] == target_id
+    assert client.post("/api/analysis", json={
+        "target_id": target_id, "compounds": [{"name": "ethanol", "smiles": "CCO"}],
+    }).status_code == 200
+    monkeypatch.delenv("MDK_ENABLE_LOCAL_JOBS")
+    assert target_id not in [target["id"] for target in client.get("/api/targets").json()]
+    assert client.get(f"/api/targets/{target_id}/input/receptor").status_code == 503
+
+
+def test_custom_target_rejects_bad_inputs_and_accepts_prepared_mol2(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    payload = custom_target_payload()
+    assert client.post("/api/targets/custom", json={**payload, "chain": "Z"}).status_code == 422
+    assert client.post("/api/targets/custom", json={**payload, "ligand": "invalid"}).status_code == 422
+    ligand_2d = Chem.MolFromSmiles("CCO")
+    AllChem.Compute2DCoords(ligand_2d)
+    assert client.post("/api/targets/custom", json={
+        **payload, "ligand": Chem.MolToMolBlock(ligand_2d) + "\n$$$$\n",
+    }).status_code == 422
+    prepared = {
+        **payload, "receptor": "@<TRIPOS>MOLECULE\nreceptor\n@<TRIPOS>ATOM\n",
+        "receptor_format": "mol2", "preparation": "prepared", "chain": None,
+    }
+    response = client.post("/api/targets/custom", json=prepared)
+    assert response.status_code == 201
+    assert response.json()["receptor_format"] == "mol2"
