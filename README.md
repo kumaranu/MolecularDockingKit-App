@@ -30,7 +30,7 @@ API documentation is available at [localhost:8000/docs](http://127.0.0.1:8000/do
    first compound.
 3. Export JSON to keep the results. Comparison results are not saved to projects.
 
-The editor accepts up to eight compounds, with at most 150 atoms each.
+Comparison supports molecules with at most 150 atoms each.
 
 ## Run local docking
 
@@ -56,28 +56,40 @@ conda run --no-capture-output --prefix "$PWD/.rdock-env" python -m app.worker
 ```
 
 Select or create a project, choose **Load target examples** or enter compounds,
-then select **Submit docking batch**. View jobs and export results from project
-history. Docking accepts up to eight compounds, each with at most 100 atoms;
-salts and mixtures are not supported.
+then select **Submit docking batch**. View job settings, warnings, and provenance
+in **Results**, and export JSON to keep them. Jobs run one compound at a time.
+
+To add a custom target, provide a receptor PDB for automatic preparation or a
+prepared MOL2 receptor, plus a 3D reference ligand in SDF or MOL2. Both must
+share a coordinate frame. Remove unwanted atoms, including any bound ligand,
+from the receptor first. Automatic preparation adds hydrogens at pH 7.4 and
+may require manual preparation. Review all inputs and results.
 
 Jobs and files are stored in `var/` and are **not automatically deleted**.
-The queue holds up to eight pending or running jobs; a batch must fit entirely.
 If the worker stops during a job, restart it and resubmit the failed job.
 
 ## Targets and limitations
 
 - BMX kinase ([3SXR](https://www.rcsb.org/structure/3SXR)) is the default;
   eight [DUD-E](https://dude.docking.org/) benchmark targets are also listed.
-  Custom receptors and binding sites are not supported.
+  Custom targets use a supplied reference ligand to define the binding site.
 - Benchmark inputs and examples download on first use and are cached locally.
   Carbonic anhydrase II is blocked pending zinc-specific preparation; other
   targets may also require expert preparation.
 - Each compound gets one rDock run using a reference-ligand-defined cavity.
   Reference-pose RMSD, when available, is **not a blind test**. Inspect job
-  warnings and logs; the setup and benchmark projects are not validated.
+  preparation and docking warnings and logs; the setup and benchmark projects
+  are not validated. SMILES inputs require RDKit conformer generation and MMFF
+  parameters. Disconnected compounds can yield misleading poses and scores.
 - DUD-E decoys are generated candidates, not proven inactive compounds.
   Reference structures and examples do not establish that a compound binds.
 
 ## Tests
 
 Run `pytest`. GitHub Actions tests Python 3.10–3.12.
+
+## Production plans
+
+The current app is **not** a multi-user service and must not handle confidential
+data. See the [production-readiness plan](docs/production-readiness.md) for the
+work required before offering a hosted service.
