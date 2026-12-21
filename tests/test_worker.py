@@ -1,5 +1,7 @@
 import sqlite3
+import subprocess
 import sys
+import time
 
 import pytest
 
@@ -135,6 +137,61 @@ def test_account_worker_recovers_interrupted_jobs_in_each_workspace(monkeypatch,
         assert jobs.get_job(owner_job)["status"] == "failed"
     with jobs.account_workspace(other):
         assert jobs.get_job(other_job)["status"] == "failed"
+
+
+def test_job_timeout_stops_process_group(monkeypatch, tmp_path):
+    started = tmp_path / "child-started"
+    marker = tmp_path / "child-finished"
+    original_popen = subprocess.Popen
+    script = (
+        "import subprocess, sys, time; "
+        "subprocess.Popen([sys.executable, '-c', "
+        "'import pathlib, sys, time; pathlib.Path(sys.argv[1]).touch(); "
+        "time.sleep(2); pathlib.Path(sys.argv[2]).touch()', sys.argv[1], sys.argv[2]]); "
+        "time.sleep(10)"
+    )
+
+    def run_sleeping_job(_command, **kwargs):
+        return original_popen([sys.executable, "-c", script, str(started), str(marker)], **kwargs)
+
+    monkeypatch.setattr(worker.subprocess, "Popen", run_sleeping_job)
+    with pytest.raises(subprocess.TimeoutExpired):
+        worker.execute_with_timeout({"id": "test"}, "owner", 1)
+    assert started.exists()
+    time.sleep(1.2)
+    assert not marker.exists()
+
+
+def test_job_subprocess_reports_failure(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("MDK_LOCAL_ACCOUNT", raising=False)
+    with pytest.raises(RuntimeError, match="Unknown docking target"):
+        worker.execute_with_timeout({"id": "test", "target_id": "missing"}, "owner", 30)
+
+
+def test_worker_timeout_marks_job_failed(monkeypatch, worker_environment):
+    monkeypatch.setenv("MDK_JOB_TIMEOUT_SECONDS", "1800")
+    job_id = jobs.create_job("test", "CCO")
+
+    def timeout(job, workspace, seconds):
+        assert job["id"] == job_id
+        assert workspace == "owner"
+        assert seconds == 1800
+        raise subprocess.TimeoutExpired("job", seconds)
+
+    monkeypatch.setattr(worker, "execute_with_timeout", timeout)
+    worker.main()
+    job = jobs.get_job(job_id)
+    assert job is not None
+    assert job["status"] == "failed"
+    assert "1800-second time limit" in job["error"]
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "invalid"])
+def test_worker_rejects_invalid_job_timeout(monkeypatch, worker_environment, value):
+    monkeypatch.setenv("MDK_JOB_TIMEOUT_SECONDS", value)
+    with pytest.raises(SystemExit):
+        worker.main()
 
 
 def test_batch_reference_is_reused_and_incomplete_cache_is_rebuilt(monkeypatch, tmp_path):

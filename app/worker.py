@@ -6,12 +6,16 @@ import argparse
 from collections import Counter
 import fcntl
 import hashlib
+import json
 import logging
 import math
 import os
 import re
 import shutil
+import signal
 import subprocess
+import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -374,10 +378,57 @@ def execute(job: dict) -> dict:
     return result
 
 
+def execute_with_timeout(job: dict, workspace: str, timeout: float) -> dict:
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as result_file:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "app.worker", "--execute-job", str(result_file.fileno())],
+            stdin=subprocess.PIPE, text=True, pass_fds=(result_file.fileno(),),
+            start_new_session=True,
+        )
+        try:
+            process.communicate(json.dumps({"job": job, "workspace": workspace}), timeout=timeout)
+        except BaseException:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+            raise
+        result_file.seek(0)
+        try:
+            response = json.load(result_file)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Docking subprocess exited without a valid result (exit {process.returncode}).") from exc
+        if not isinstance(response, dict):
+            raise RuntimeError("Docking subprocess returned an invalid result.")
+        if process.returncode != 0:
+            raise RuntimeError(response.get("error", f"Docking subprocess failed (exit {process.returncode})."))
+        if not isinstance(response.get("result"), dict):
+            raise RuntimeError("Docking subprocess returned an invalid result.")
+        return response["result"]
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--once", action="store_true", help="Process at most one queued job.")
+    parser.add_argument("--execute-job", type=int, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.execute_job is not None:
+        with os.fdopen(args.execute_job, "w", encoding="utf-8") as result_file:
+            try:
+                payload = json.load(sys.stdin)
+                with jobs.account_workspace(payload["workspace"]):
+                    result = execute(payload["job"])
+                json.dump({"result": result}, result_file)
+            except Exception as exc:
+                logger.exception("Docking subprocess failed")
+                json.dump({"error": str(exc) or type(exc).__name__}, result_file)
+                raise SystemExit(1) from exc
+        return
+    timeout_value = os.environ.get("MDK_JOB_TIMEOUT_SECONDS")
+    if timeout_value is not None and (not timeout_value.isascii() or not timeout_value.isdecimal() or int(timeout_value) < 1):
+        parser.error("MDK_JOB_TIMEOUT_SECONDS must be a positive integer.")
+    job_timeout = int(timeout_value) if timeout_value is not None else None
     for binary in ("obabel", "rbcavity", "rbdock"):
         if not shutil.which(binary):
             parser.error(f"{binary} not found on PATH; activate the docking environment.")
@@ -424,7 +475,13 @@ def main() -> None:
                         cursor = (index + 1) % len(workspaces)
                         print(f"Running job {job['id']}.", flush=True)
                         try:
-                            result = execute(job)
+                            result = (
+                                execute_with_timeout(job, workspaces[index], job_timeout)
+                                if job_timeout is not None else execute(job)
+                            )
+                        except subprocess.TimeoutExpired:
+                            logger.exception("Docking job %s timed out", job["id"])
+                            jobs.finish_job(job["id"], error=f"Docking job exceeded its {job_timeout}-second time limit.")
                         except Exception as exc:
                             logger.exception("Docking job %s failed", job["id"])
                             jobs.finish_job(job["id"], error=str(exc) or type(exc).__name__)

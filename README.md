@@ -84,6 +84,9 @@ MDK_LOCAL_ACCOUNT=1 conda run --no-capture-output --prefix "$PWD/.rdock-env" pyt
 The worker waits until the first account signs in, then serves all account
 workspaces in turn.
 With `--once`, it exits without processing a job if no account has claimed it.
+To limit each job to 30 minutes, set `MDK_JOB_TIMEOUT_SECONDS=1800` when
+starting the worker. A timed-out job is marked failed. This limit is not a
+security sandbox or a storage quota.
 
 Google, Microsoft, and GitHub sign-in can be configured as identity providers in
 Keycloak, but each requires its own provider setup and credentials. They are
@@ -98,9 +101,9 @@ resource limits, isolation, backups, and end-to-end testing are still required.
 In this staging mode, custom targets are limited to 100 MB (100,000,000 bytes)
 for the combined UTF-8 receptor and ligand contents. This application-level
 check happens after the request is received and is not a request-body or
-per-account storage limit. Per-account storage limits and per-job runtime
-limits are not enforced by the application. Leave the setting unset for the
-localhost setup above.
+per-account storage limit. Per-account storage limits are not enforced, and
+the job timeout above is optional. Leave the setting unset for the localhost
+setup above.
 
 For an identity service configured to verify email, set
 `MDK_REQUIRE_VERIFIED_EMAIL=1` to reject sign-ins without a verified email
