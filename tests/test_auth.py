@@ -1,0 +1,374 @@
+from concurrent.futures import ThreadPoolExecutor
+import sqlite3
+from threading import Barrier
+import time
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from app import auth, jobs
+from app.main import app as local_app
+
+
+def test_account_workspace_is_separate_and_rejects_unassigned_data(monkeypatch, tmp_path):
+    legacy = tmp_path / "legacy"
+    account = tmp_path / "account"
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(legacy))
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(account))
+    assert jobs.account_data_dir() == account
+    with pytest.raises(RuntimeError, match="authenticated account"):
+        jobs.data_dir()
+    account.mkdir()
+    (account / "jobs.sqlite3").touch()
+    with pytest.raises(RuntimeError, match="unassigned"):
+        auth.claim_owner("first")
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(legacy / "account"))
+    with pytest.raises(RuntimeError, match="separate"):
+        jobs.account_data_dir()
+
+
+def test_account_api_requires_sign_in_and_checks_origin(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_ACCOUNT_SECRET", "test-only-signing-key-with-at-least-32-characters")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path / "legacy"))
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(tmp_path / "account"))
+    subject = ["first"]
+
+    class IdentityProvider:
+        async def authorize_access_token(self, request):
+            return {"userinfo": {"sub": subject[0], "name": "Test user", "exp": int(time.time()) + 600}}
+
+    class FakeOAuth:
+        def __init__(self):
+            self.keycloak = IdentityProvider()
+
+        def register(self, **kwargs):
+            pass
+
+    monkeypatch.setattr(auth, "OAuth", FakeOAuth)
+    app = FastAPI()
+    auth.configure_account(app)
+
+    @app.get("/api/projects")
+    def projects():
+        return {"ok": True}
+
+    @app.post("/api/projects")
+    def create_project():
+        return {"ok": True}
+
+    with TestClient(app, base_url=auth.ORIGIN, client=("127.0.0.1", 50000)) as first:
+        assert first.get("/api/projects").status_code == 401
+        assert first.get("/auth/callback", follow_redirects=False).status_code == 303
+        assert first.get("/api/projects").status_code == 200
+        account = first.get("/auth/account", follow_redirects=False)
+        assert account.status_code == 303
+        assert account.headers["location"] == f"{auth.ISSUER}/account/"
+        assert first.post("/api/projects", headers={"Origin": "http://example.test"}).status_code == 403
+        assert first.post("/auth/logout", follow_redirects=False).status_code == 303
+        assert first.get("/api/projects").status_code == 401
+
+    subject[0] = "second"
+    with TestClient(app, base_url=auth.ORIGIN, client=("127.0.0.1", 50001)) as second:
+        assert second.get("/auth/callback", follow_redirects=False).status_code == 303
+        assert second.get("/api/projects").status_code == 200
+    assert not (tmp_path / "legacy").exists()
+
+
+def test_public_account_mode_requires_https_origin_and_secure_session(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_PUBLIC_ORIGIN", "https://dock.example")
+    monkeypatch.setenv("MDK_ACCOUNT_SECRET", "test-only-signing-key-with-at-least-32-characters")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path / "legacy"))
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(tmp_path / "account"))
+    registration = {}
+
+    class IdentityProvider:
+        async def authorize_access_token(self, request):
+            return {"userinfo": {"sub": "first", "exp": int(time.time()) + 600}}
+
+    class FakeOAuth:
+        def __init__(self):
+            self.keycloak = IdentityProvider()
+
+        def register(self, **kwargs):
+            registration.update(kwargs)
+
+    monkeypatch.setattr(auth, "OAuth", FakeOAuth)
+    app = FastAPI()
+    auth.configure_account(app)
+
+    @app.post("/api/example")
+    def example():
+        return {"ok": True}
+
+    with TestClient(app, base_url="https://dock.example", client=("203.0.113.8", 50000)) as client:
+        assert registration["server_metadata_url"] == "https://dock.example/realms/mdk-local/.well-known/openid-configuration"
+        assert client.get("/api/example").status_code == 401
+        response = client.get("/auth/callback", follow_redirects=False)
+        assert response.status_code == 303
+        assert response.headers["location"] == "https://dock.example"
+        assert "secure" in response.headers["set-cookie"].lower()
+        assert client.post("/api/example").status_code == 403
+        assert client.post("/api/example", headers={"Origin": "https://evil.example"}).status_code == 403
+        assert client.post("/api/example", headers={"Origin": "https://dock.example"}).status_code == 200
+        assert client.get("/auth/account", follow_redirects=False).headers["location"] == (
+            "https://dock.example/realms/mdk-local/account/"
+        )
+        assert client.post("/auth/logout", headers={"Origin": "null"}, follow_redirects=False).status_code == 403
+        assert client.post("/auth/logout", headers={"Origin": "https://evil.example"}, follow_redirects=False).status_code == 403
+        assert client.post("/auth/logout", headers={"Origin": "https://dock.example"}, follow_redirects=False).status_code == 303
+        assert client.get("/api/auth/session").json() == {"authenticated": False}
+        assert client.get("/api/example", headers={"Host": "evil.example"}).status_code == 400
+        assert client.get("http://dock.example/").status_code == 403
+
+
+@pytest.mark.parametrize("origin", [
+    "http://dock.example", "https://dock.example/path", "https://user@dock.example",
+    "https://dock.example?query=1", "https://dock.example/", "https://dock.example:443",
+    "https://dock.example:65536", "",
+])
+def test_public_account_mode_rejects_invalid_origins(monkeypatch, tmp_path, origin):
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_PUBLIC_ORIGIN", origin)
+    monkeypatch.setenv("MDK_ACCOUNT_SECRET", "test-only-signing-key-with-at-least-32-characters")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path / "legacy"))
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(tmp_path / "account"))
+    with pytest.raises(RuntimeError, match="MDK_PUBLIC_ORIGIN"):
+        auth.configure_account(FastAPI())
+
+
+def test_public_origin_cannot_disable_account_mode(monkeypatch):
+    monkeypatch.delenv("MDK_LOCAL_ACCOUNT", raising=False)
+    monkeypatch.setenv("MDK_PUBLIC_ORIGIN", "https://dock.example")
+    with pytest.raises(RuntimeError, match="MDK_PUBLIC_ORIGIN"):
+        auth.account_mode()
+
+
+def test_public_identity_outage_has_appropriate_error(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_PUBLIC_ORIGIN", "https://dock.example")
+    monkeypatch.setenv("MDK_ACCOUNT_SECRET", "test-only-signing-key-with-at-least-32-characters")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path / "legacy"))
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(tmp_path / "account"))
+
+    class IdentityProvider:
+        async def authorize_redirect(self, request, redirect_uri):
+            raise httpx.ConnectError("unavailable")
+
+    class FakeOAuth:
+        def __init__(self):
+            self.keycloak = IdentityProvider()
+
+        def register(self, **kwargs):
+            pass
+
+    monkeypatch.setattr(auth, "OAuth", FakeOAuth)
+    app = FastAPI()
+    auth.configure_account(app)
+    with TestClient(app, base_url="https://dock.example") as client:
+        response = client.get("/auth/login")
+        assert response.status_code == 503
+        assert response.json()["detail"] == "Identity service unavailable. Please try again."
+
+
+@pytest.mark.parametrize(
+    ("email", "verified", "status"),
+    [(None, True, 403), (" ", True, 403), ("user@example.test", None, 403),
+     ("user@example.test", False, 403), ("user@example.test", "true", 403),
+     ("user@example.test", True, 303)],
+)
+def test_required_email_verification_before_workspace_creation(monkeypatch, tmp_path, email, verified, status):
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_PUBLIC_ORIGIN", "https://dock.example")
+    monkeypatch.setenv("MDK_REQUIRE_VERIFIED_EMAIL", "1")
+    monkeypatch.setenv("MDK_ACCOUNT_SECRET", "test-only-signing-key-with-at-least-32-characters")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path / "legacy"))
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(tmp_path / "account"))
+
+    class IdentityProvider:
+        async def authorize_access_token(self, request):
+            return {"userinfo": {"sub": "first", "email": email, "email_verified": verified,
+                                 "exp": int(time.time()) + 600}}
+
+    class FakeOAuth:
+        def __init__(self):
+            self.keycloak = IdentityProvider()
+
+        def register(self, **kwargs):
+            pass
+
+    monkeypatch.setattr(auth, "OAuth", FakeOAuth)
+    app = FastAPI()
+    auth.configure_account(app)
+    with TestClient(app, base_url="https://dock.example") as client:
+        assert client.get("/auth/callback", follow_redirects=False).status_code == status
+    assert (tmp_path / "account" / "account.sqlite3").exists() == (status == 303)
+
+
+def test_invalid_email_verification_setting_fails_closed(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_REQUIRE_VERIFIED_EMAIL", "true")
+    monkeypatch.setenv("MDK_ACCOUNT_SECRET", "test-only-signing-key-with-at-least-32-characters")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path / "legacy"))
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(tmp_path / "account"))
+    with pytest.raises(RuntimeError, match="MDK_REQUIRE_VERIFIED_EMAIL"):
+        auth.configure_account(FastAPI())
+
+
+def test_accounts_have_separate_project_workspaces(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_ACCOUNT_SECRET", "test-only-signing-key-with-at-least-32-characters")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path / "legacy"))
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(tmp_path / "account"))
+    subject = ["first"]
+
+    class IdentityProvider:
+        async def authorize_access_token(self, request):
+            return {"userinfo": {"sub": subject[0], "name": "Test user", "exp": int(time.time()) + 600}}
+
+    class FakeOAuth:
+        def __init__(self):
+            self.keycloak = IdentityProvider()
+
+        def register(self, **kwargs):
+            pass
+
+    monkeypatch.setattr(auth, "OAuth", FakeOAuth)
+    app = FastAPI()
+    auth.configure_account(app)
+
+    @app.get("/api/projects")
+    def projects():
+        return jobs.list_projects()
+
+    @app.post("/api/projects")
+    def create_project():
+        return jobs.create_project("Private project")
+
+    with TestClient(app, base_url=auth.ORIGIN, client=("127.0.0.1", 50000)) as first:
+        assert first.get("/auth/callback", follow_redirects=False).status_code == 303
+        project_id = first.post("/api/projects").json()["id"]
+        subject[0] = "second"
+        with TestClient(app, base_url=auth.ORIGIN, client=("127.0.0.1", 50001)) as second:
+            assert second.get("/auth/callback", follow_redirects=False).status_code == 303
+            assert project_id not in {p["id"] for p in second.get("/api/projects").json()}
+            second_id = second.post("/api/projects").json()["id"]
+        assert project_id in {p["id"] for p in first.get("/api/projects").json()}
+        assert second_id not in {p["id"] for p in first.get("/api/projects").json()}
+
+
+@pytest.fixture
+def account_clients(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_ACCOUNT_SECRET", "test-only-signing-key-with-at-least-32-characters")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path / "legacy"))
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(tmp_path / "account"))
+    subject = ["first"]
+
+    class IdentityProvider:
+        async def authorize_access_token(self, request):
+            return {"userinfo": {"sub": subject[0], "name": "Test user", "exp": int(time.time()) + 600}}
+
+    class FakeOAuth:
+        def __init__(self):
+            self.keycloak = IdentityProvider()
+
+        def register(self, **kwargs):
+            pass
+
+    monkeypatch.setattr(auth, "OAuth", FakeOAuth)
+    assert auth.claim_owner("first")
+    with jobs.account_workspace("owner"):
+        existing_project = jobs.create_project("Existing project")["id"]
+        target_id = jobs.create_custom_target("Private", "receptor", "mol2", "ligand", "sdf", "prepared", None)
+    app = FastAPI()
+    auth.configure_account(app)
+    app.include_router(local_app.router)
+    with TestClient(app, base_url=auth.ORIGIN, client=("127.0.0.1", 50000)) as first:
+        assert first.get("/auth/callback", follow_redirects=False).status_code == 303
+        subject[0] = "second"
+        with TestClient(app, base_url=auth.ORIGIN, client=("127.0.0.1", 50001)) as second:
+            assert second.get("/auth/callback", follow_redirects=False).status_code == 303
+            yield first, second, existing_project, target_id, tmp_path
+
+
+def test_existing_workspace_and_api_data_are_isolated(account_clients):
+    first, second, project_id, target_id, _ = account_clients
+    assert first.get(f"/api/projects/{project_id}").status_code == 200
+    assert second.get(f"/api/projects/{project_id}").status_code == 404
+    assert first.get(f"/api/targets/{target_id}/input/receptor").text == "receptor"
+    assert second.get(f"/api/targets/{target_id}/input/receptor").status_code == 404
+    response = first.post("/api/docking/jobs", json={"compound": {"name": "ethanol", "smiles": "CCO"}})
+    assert response.status_code == 202
+    job_id = response.json()["id"]
+    assert first.get(f"/api/docking/jobs/{job_id}").status_code == 200
+    assert second.get(f"/api/docking/jobs/{job_id}").status_code == 404
+
+
+def test_concurrent_accounts_keep_request_workspaces_isolated(account_clients):
+    first, second, _, _, _ = account_clients
+    barrier = Barrier(2)
+
+    def create_projects(client):
+        barrier.wait(timeout=10)
+        return {
+            client.post("/api/projects", json={"name": "Private project"}).json()["id"]
+            for _ in range(5)
+        }
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        first_result = executor.submit(create_projects, first)
+        second_result = executor.submit(create_projects, second)
+        first_ids = first_result.result()
+        second_ids = second_result.result()
+    assert first_ids.isdisjoint(second_ids)
+    assert first_ids <= {project["id"] for project in first.get("/api/projects").json()}
+    assert second_ids.isdisjoint({project["id"] for project in first.get("/api/projects").json()})
+    assert second_ids <= {project["id"] for project in second.get("/api/projects").json()}
+    assert first_ids.isdisjoint({project["id"] for project in second.get("/api/projects").json()})
+
+
+def test_account_daily_limit_is_atomic_and_resets_per_utc_day(account_clients):
+    first, second, _, _, tmp_path = account_clients
+    compound = {"name": "ethanol", "smiles": "CCO"}
+    url = "/api/projects/default/docking/jobs"
+    response = first.post(url, json={"compounds": [compound] * 99})
+    assert response.status_code == 202
+    first_job = response.json()["job_ids"][0]
+    assert first.post(url, json={"compounds": [compound] * 2}).status_code == 429
+    assert len(first.get("/api/projects/default/jobs").json()) == 99
+    assert first.get("/api/projects/default").json()["compounds"] == [compound] * 99
+    assert first.post("/api/docking/jobs", json={"compound": compound}).status_code == 202
+    rejected = first.post("/api/docking/jobs", json={"compound": compound})
+    assert rejected.status_code == 429
+    assert "midnight UTC" in rejected.json()["detail"]
+    assert second.post(url, json={"compounds": [compound] * 100}).status_code == 202
+    assert second.post("/api/docking/jobs", json={"compound": compound}).status_code == 429
+    with sqlite3.connect(tmp_path / "account" / "jobs.sqlite3") as db:
+        db.execute("UPDATE jobs SET created_at = datetime('now', '-1 day') WHERE id = ?", (first_job,))
+    assert first.post("/api/docking/jobs", json={"compound": compound}).status_code == 202
+
+
+def test_concurrent_submissions_cannot_exceed_daily_limit(account_clients):
+    _, _, _, _, _ = account_clients
+    with jobs.account_workspace("owner"):
+        jobs.create_jobs("default", [{"name": "ethanol", "smiles": "CCO"}] * 99)
+    barrier = Barrier(2)
+
+    def submit():
+        with jobs.account_workspace("owner"):
+            barrier.wait(timeout=10)
+            try:
+                jobs.create_job("ethanol", "CCO")
+            except jobs.DailyJobLimitExceeded:
+                return "rejected"
+            return "accepted"
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _: submit(), range(2)))
+    assert sorted(results) == ["accepted", "rejected"]

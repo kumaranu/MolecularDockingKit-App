@@ -1,0 +1,170 @@
+"""Opt-in account sign-in through Keycloak."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import sqlite3
+import time
+from pathlib import Path
+
+import httpx
+from authlib.integrations.starlette_client import OAuth, OAuthError
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.sessions import SessionMiddleware
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+from app import jobs
+
+ROOT = Path(__file__).resolve().parent.parent
+ORIGIN = "http://127.0.0.1:18764"
+ISSUER = "http://127.0.0.1:8081/realms/mdk-local"
+CLIENT_ID = "mdk-local"
+
+
+def account_mode() -> bool:
+    enabled = os.environ.get("MDK_LOCAL_ACCOUNT") == "1"
+    if "MDK_PUBLIC_ORIGIN" in os.environ and not enabled:
+        raise RuntimeError("MDK_PUBLIC_ORIGIN requires MDK_LOCAL_ACCOUNT=1.")
+    return enabled
+
+
+def claim_owner(subject: str) -> bool:
+    directory = jobs.account_data_dir()
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    owner_path = directory / "account.sqlite3"
+    if not owner_path.exists() and (directory / "jobs.sqlite3").exists():
+        raise RuntimeError("Account data directory already contains unassigned local jobs.")
+    with sqlite3.connect(owner_path, timeout=30) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS owner (singleton INTEGER PRIMARY KEY CHECK (singleton = 1), subject TEXT NOT NULL)")
+        db.execute("INSERT OR IGNORE INTO owner VALUES (1, ?)", (subject,))
+        row = db.execute("SELECT subject FROM owner WHERE singleton = 1").fetchone()
+    return row is not None and row[0] == subject
+
+
+class AccountGuard(BaseHTTPMiddleware):
+    def __init__(self, app, *, origin: str, public: bool):
+        super().__init__(app)
+        self.origin = origin
+        self.public = public
+
+    async def dispatch(self, request: Request, call_next):
+        if self.public and request.url.scheme != "https":
+            return JSONResponse({"detail": "HTTPS is required."}, status_code=403)
+        if not self.public and (request.client is None or request.client.host not in {"127.0.0.1", "::1"}):
+            return JSONResponse({"detail": "Account mode is for localhost only."}, status_code=403)
+        if request.method not in {"GET", "HEAD", "OPTIONS"}:
+            origin = request.headers.get("origin")
+            if (self.public and origin != self.origin) or (origin is not None and origin != self.origin):
+                return JSONResponse({"detail": "Invalid request origin."}, status_code=403)
+        if request.url.path.startswith("/api/") and request.url.path != "/api/auth/session":
+            user = request.session.get("user")
+            if not user or not user.get("workspace") or user["expires"] <= time.time():
+                request.session.clear()
+                return JSONResponse({"detail": "Sign in to use the account workspace."}, status_code=401)
+            with jobs.account_workspace(user["workspace"]):
+                return await call_next(request)
+        return await call_next(request)
+
+
+def configure_account(app: FastAPI) -> None:
+    public_origin = os.environ.get("MDK_PUBLIC_ORIGIN")
+    public = public_origin is not None
+    origin = ORIGIN
+    issuer = ISSUER
+    allowed_host = "127.0.0.1"
+    if public_origin is not None:
+        match = re.fullmatch(r"https://([a-z0-9]+(?:[.-][a-z0-9]+)*)(?::([1-9][0-9]{0,4}))?", public_origin)
+        if not match or (match.group(2) and (int(match.group(2)) > 65535 or match.group(2) == "443")):
+            raise RuntimeError("MDK_PUBLIC_ORIGIN must be a canonical HTTPS origin without a path.")
+        origin = public_origin
+        issuer = f"{origin}/realms/mdk-local"
+        allowed_host = match.group(1)
+    secret = os.environ.get("MDK_ACCOUNT_SECRET", "")
+    if len(secret) < 32:
+        raise RuntimeError("Set MDK_ACCOUNT_SECRET to a random value of at least 32 characters.")
+    require_verified = os.environ.get("MDK_REQUIRE_VERIFIED_EMAIL", "0")
+    if require_verified not in {"0", "1"}:
+        raise RuntimeError("MDK_REQUIRE_VERIFIED_EMAIL must be 0 or 1.")
+    unavailable_detail = (
+        "Identity service unavailable. Please try again."
+        if public else "Local identity server unavailable. Start Keycloak and try again."
+    )
+    jobs.account_data_dir()
+    oauth = OAuth()
+    oauth.register(
+        name="keycloak",
+        client_id=CLIENT_ID,
+        server_metadata_url=f"{issuer}/.well-known/openid-configuration",
+        client_kwargs={"scope": "openid email profile", "code_challenge_method": "S256"},
+    )
+
+    @app.get("/auth/login")
+    async def login(request: Request):
+        try:
+            return await oauth.keycloak.authorize_redirect(request, f"{origin}/auth/callback")
+        except httpx.RequestError:
+            return JSONResponse({"detail": unavailable_detail}, status_code=503)
+
+    @app.get("/auth/callback")
+    async def callback(request: Request):
+        try:
+            token = await oauth.keycloak.authorize_access_token(request)
+        except OAuthError:
+            request.session.clear()
+            return JSONResponse({"detail": "Sign-in failed. Try again."}, status_code=400)
+        except httpx.RequestError:
+            request.session.clear()
+            return JSONResponse({"detail": unavailable_detail}, status_code=503)
+        user = token.get("userinfo")
+        if not user or not isinstance(user.get("sub"), str) or not user["sub"] or not user.get("exp"):
+            request.session.clear()
+            return JSONResponse({"detail": "The identity provider returned an invalid identity."}, status_code=400)
+        if require_verified == "1" and (
+            not isinstance(user.get("email"), str)
+            or not user["email"].strip()
+            or user.get("email_verified") is not True
+        ):
+            request.session.clear()
+            return JSONResponse({"detail": "A verified email address is required to sign in."}, status_code=403)
+        workspace = "owner" if claim_owner(user["sub"]) else hashlib.sha256(user["sub"].encode()).hexdigest()
+        jobs.account_workspace_dir(workspace).mkdir(mode=0o700, parents=True, exist_ok=True)
+        request.session.clear()
+        request.session["user"] = {
+            "name": user.get("name") or user.get("email") or "Account",
+            "expires": user["exp"],
+            "workspace": workspace,
+        }
+        return RedirectResponse(origin, status_code=303)
+
+    @app.get("/api/auth/session")
+    async def session(request: Request):
+        user = request.session.get("user")
+        if not user or not user.get("workspace") or user["expires"] <= time.time():
+            return {"authenticated": False}
+        return {"authenticated": True, "name": user["name"]}
+
+    @app.get("/auth/account")
+    async def account():
+        return RedirectResponse(f"{issuer}/account/", status_code=303)
+
+    @app.post("/auth/logout")
+    async def logout(request: Request):
+        request.session.clear()
+        return RedirectResponse(
+            f"{issuer}/protocol/openid-connect/logout?client_id={CLIENT_ID}&post_logout_redirect_uri={origin}%2F",
+            status_code=303,
+        )
+
+    @app.get("/", include_in_schema=False)
+    async def account_index(request: Request):
+        user = request.session.get("user")
+        page = "index.html" if user and user.get("workspace") and user["expires"] > time.time() else "login.html"
+        return FileResponse(ROOT / "static" / page)
+
+    app.add_middleware(AccountGuard, origin=origin, public=public)
+    app.add_middleware(SessionMiddleware, secret_key=secret, same_site="lax", max_age=3600, https_only=public)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=[allowed_host])

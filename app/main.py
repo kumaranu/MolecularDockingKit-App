@@ -9,19 +9,34 @@ from importlib.metadata import version
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, PlainTextResponse, Response
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from rdkit import Chem, rdBase
 from rdkit.Chem import AllChem, DataStructs, Draw
 
 from MolecularDockingKit.drug_properties import calculate_drug_properties
-from app import benchmark_cases, jobs, targets
+from app import auth, benchmark_cases, jobs, targets
 
 ROOT = Path(__file__).resolve().parent.parent
+MAX_PUBLIC_TARGET_BYTES = 100_000_000
 app = FastAPI(title="Molecular Investigation Demo", version="0.1.0")
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
+if auth.account_mode():
+    auth.configure_account(app)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error(request: Request, exc: RequestValidationError) -> Response:
+    if "MDK_PUBLIC_ORIGIN" not in os.environ:
+        return await request_validation_exception_handler(request, exc)
+    errors = [{key: value for key, value in error.items() if key != "input"} for error in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
+
 
 EXAMPLE = [
     {"name": "Dasatinib", "smiles": "CC1=NC(NC2=NC=C(S2)C(=O)NC2=C(C)C=CC=C2Cl)=CC(=N1)N1CCN(CCO)CC1"},
@@ -74,9 +89,10 @@ def require_local_jobs() -> None:
         raise HTTPException(503, "Local docking is disabled. See the README for setup.")
 
 
-@app.get("/", include_in_schema=False)
-def index() -> FileResponse:
-    return FileResponse(ROOT / "static" / "index.html")
+if not auth.account_mode():
+    @app.get("/", include_in_schema=False)
+    def index() -> FileResponse:
+        return FileResponse(ROOT / "static" / "index.html")
 
 
 @app.get("/api/example")
@@ -106,6 +122,11 @@ def target_catalog() -> list[dict[str, str]]:
 @app.post("/api/targets/custom", status_code=201)
 def create_custom_target(request: CustomTargetRequest) -> dict:
     require_local_jobs()
+    if "MDK_PUBLIC_ORIGIN" in os.environ and (
+        len(request.receptor) + len(request.ligand) > MAX_PUBLIC_TARGET_BYTES
+        or len(request.receptor.encode("utf-8")) + len(request.ligand.encode("utf-8")) > MAX_PUBLIC_TARGET_BYTES
+    ):
+        raise HTTPException(413, "The combined receptor and ligand must not exceed 100 MB.")
     name = request.name.strip()
     if not name or not name.isprintable():
         raise HTTPException(422, "A printable target name is required.")
@@ -254,6 +275,8 @@ def submit_docking_batch(project_id: str, request: DockingBatch) -> dict:
         batch_id, job_ids = jobs.create_jobs(project_id, compounds)
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
+    except jobs.DailyJobLimitExceeded as exc:
+        raise HTTPException(429, str(exc)) from exc
     return {"batch_id": batch_id, "job_ids": job_ids, "status": "queued"}
 
 
@@ -261,7 +284,10 @@ def submit_docking_batch(project_id: str, request: DockingBatch) -> dict:
 def submit_docking(request: DockingRequest) -> dict:
     require_local_jobs()
     compound = validate_docking_compound(request.compound)
-    job_id = jobs.create_job(compound["name"], compound["smiles"])
+    try:
+        job_id = jobs.create_job(compound["name"], compound["smiles"])
+    except jobs.DailyJobLimitExceeded as exc:
+        raise HTTPException(429, str(exc)) from exc
     return {"id": job_id, "status": "queued"}
 
 
