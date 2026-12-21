@@ -3,20 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="same-origin">
   <meta name="theme-color" content="#111b29">
   <title>Molecular Investigation | Research demo</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v=account-1">
   <script defer src="https://3dmol.csb.pitt.edu/build/3Dmol-min.js"></script>
-  <script defer src="/static/app.js"></script>
+  <script defer src="/static/app.js?v=account-1"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="brand"><span class="brand-icon">◈</span><span>Molecular<span class="brand-light">Discovery</span><small>RESEARCH WORKSPACE</small></span></div>
-    <div class="top-actions"><span class="demo-badge"><span></span> RESEARCH DEMO</span><a href="/docs">API docs ↗</a></div>
+    <div class="top-actions"><span class="demo-badge"><span></span> RESEARCH DEMO</span><a href="/docs">API docs ↗</a><div id="account-controls" hidden><span id="account-name"></span><a href="/auth/account">My account</a><form action="/auth/logout" method="post"><button class="secondary-button" type="submit">Sign out</button></form></div></div>
   </header>
   <main>
     <div class="page-heading">
-      <div><div class="eyebrow">LOCAL WORKSPACE</div><h1>Docking workspace</h1><p>Choose a target, add compounds, and review docking jobs.</p></div>
+      <div><div class="eyebrow">WORKSPACE</div><h1>Docking workspace</h1><p>Choose a target, add compounds, and review docking jobs.</p></div>
       <a id="target-source" class="source-link" href="https://www.rcsb.org/structure/3SXR" target="_blank" rel="noopener noreferrer">View PDB entry ↗</a>
     </div>
     <div class="notice"><strong>Research only.</strong> Docking is unvalidated and local mode has no access controls. Do not use confidential data or expose local docking to other users.</div>
@@ -27,7 +28,7 @@
           <label for="project-select">CURRENT PROJECT</label>
           <select id="project-select" disabled aria-label="Current project"></select>
         </div>
-        <div id="project-status" role="status" aria-live="polite">Checking local workspace…</div>
+        <div id="project-status" role="status" aria-live="polite">Checking workspace…</div>
         <details class="disclosure">
           <summary>Create a project or add a custom target</summary>
           <div class="project-controls">
@@ -83,7 +84,7 @@
       </article>
       <article class="card analysis-card">
         <div class="section-header"><div><div class="overline">03 &nbsp; RUN</div><h2>Submit docking</h2><p>Each compound receives one experimental rDock run.</p></div><span class="tag">UNVALIDATED</span></div>
-        <div class="analysis-footer"><span id="docking-availability" class="target-intro">Checking local worker setup…</span><button id="dock" class="primary-button" type="button" disabled>Submit docking batch →</button></div>
+        <div class="analysis-footer"><span id="docking-availability" class="target-intro">Checking docking availability…</span><button id="dock" class="primary-button" type="button" disabled>Submit docking batch →</button></div>
         <div id="submission-status" role="status" aria-live="polite"></div>
       </article>
       <article class="card results-card">

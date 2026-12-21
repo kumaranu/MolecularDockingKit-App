@@ -480,7 +480,7 @@ async function showJob(jobId) {
     if (projectId !== currentProjectId || jobId !== selectedJobId) return;
     if (job.project_id !== projectId) throw new Error("This job belongs to another project.");
     selectedJobState = job.status;
-    byId("docking-status").textContent = `Job ${job.id}: ${job.status}${job.status === "queued" ? " · ensure the local worker is running" : ""}${job.error ? ` · ${job.error}` : ""}`;
+    byId("docking-status").textContent = `Job ${job.id}: ${job.status}${job.status === "queued" ? " · ensure the docking worker is running" : ""}${job.error ? ` · ${job.error}` : ""}`;
     if (job.status === "completed") {
       lastDockingResult = job;
       byId("docking-summary").textContent = `${job.result.name} · rDock score ${job.result.score.toFixed(3)}`;
@@ -626,7 +626,7 @@ async function initialize() {
     const availability = await response.json();
     workspaceEnabled = availability.enabled;
     byId("docking-availability").textContent = availability.enabled
-      ? "Local mode enabled · separate worker required"
+      ? "Docking enabled · separate worker required"
       : "Disabled · see README for local setup";
     if (availability.enabled) {
       const hash = new URLSearchParams(location.hash.slice(1));
@@ -691,3 +691,15 @@ byId("download-docking").addEventListener("click", () => {
   if (lastDockingResult) downloadJson(lastDockingResult, "experimental-docking.json");
 });
 initialize();
+fetch("/api/auth/session").then((response) => {
+  if (response.ok) return response.json();
+  if (response.status !== 404) throw new Error("Could not check the account session.");
+  return null;
+}).then((session) => {
+  if (session?.authenticated) {
+    byId("account-name").textContent = session.name;
+    byId("account-controls").hidden = false;
+  }
+}).catch((error) => {
+  byId("project-status").textContent = error.message;
+});
