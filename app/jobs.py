@@ -4,18 +4,87 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import uuid
-from contextlib import closing
+from collections.abc import Generator
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 
 from app import benchmark_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PROJECT_ID = "default"
+ACCOUNT_DAILY_JOB_LIMIT = 100
+_workspace: ContextVar[str | None] = ContextVar("account_workspace", default=None)
+
+
+class DailyJobLimitExceeded(Exception):
+    pass
+
+
+def account_data_dir() -> Path:
+    path = Path(os.environ.get("MDK_ACCOUNT_DATA_DIR", str(ROOT / "var-account"))).resolve()
+    legacy = Path(os.environ.get("MDK_DATA_DIR", str(ROOT / "var"))).resolve()
+    if path == legacy or path in legacy.parents or legacy in path.parents:
+        raise RuntimeError("Account data directory must be separate from the local workspace.")
+    return path
+
+
+def account_workspace_dir(workspace: str) -> Path:
+    root = account_data_dir()
+    if workspace == "owner":
+        return root
+    if not re.fullmatch(r"[0-9a-f]{64}", workspace):
+        raise ValueError("Invalid account workspace identifier.")
+    users = root / "users"
+    if users.is_symlink() or (users / workspace).is_symlink():
+        raise RuntimeError("Account workspace cannot be a symbolic link.")
+    return users / workspace
+
+
+@contextmanager
+def account_workspace(workspace: str) -> Generator[None, None, None]:
+    if os.environ.get("MDK_LOCAL_ACCOUNT") == "1":
+        account_workspace_dir(workspace)
+    token = _workspace.set(workspace)
+    try:
+        yield
+    finally:
+        _workspace.reset(token)
+
+
+def account_workspaces() -> list[str]:
+    root = account_data_dir()
+    owner_path = root / "account.sqlite3"
+    if not owner_path.exists():
+        return []
+    with closing(sqlite3.connect(f"{owner_path.as_uri()}?mode=ro", uri=True, timeout=30)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'owner'").fetchone():
+            return []
+        if not db.execute("SELECT 1 FROM owner WHERE singleton = 1").fetchone():
+            return []
+    users = root / "users"
+    if users.is_symlink():
+        raise RuntimeError("Account workspace directory cannot be a symbolic link.")
+    if not users.exists():
+        return ["owner"]
+    workspaces = []
+    for path in users.iterdir():
+        if re.fullmatch(r"[0-9a-f]{64}", path.name):
+            if path.is_symlink() or not path.is_dir():
+                raise RuntimeError("Account workspace must be a directory, not a symbolic link.")
+            workspaces.append(path.name)
+    return ["owner", *sorted(workspaces)]
 
 
 def data_dir() -> Path:
+    if os.environ.get("MDK_LOCAL_ACCOUNT") == "1":
+        workspace = _workspace.get()
+        if workspace is None:
+            raise RuntimeError("An authenticated account workspace is required.")
+        return account_workspace_dir(workspace)
     return Path(os.environ.get("MDK_DATA_DIR", str(ROOT / "var"))).resolve()
 
 
@@ -148,6 +217,14 @@ def create_jobs(
         project = db.execute("SELECT target_id FROM projects WHERE id = ?", (project_id,)).fetchone()
         if project is None:
             raise LookupError("Project not found.")
+        if os.environ.get("MDK_LOCAL_ACCOUNT") == "1":
+            submitted = db.execute(
+                "SELECT COUNT(*) FROM jobs WHERE created_at >= date('now') AND created_at < date('now', '+1 day')"
+            ).fetchone()[0]
+            if submitted + len(compounds) > ACCOUNT_DAILY_JOB_LIMIT:
+                raise DailyJobLimitExceeded(
+                    f"Daily limit of {ACCOUNT_DAILY_JOB_LIMIT} docking jobs would be exceeded; it resets at midnight UTC."
+                )
         if save_input:
             db.execute(
                 "UPDATE projects SET compounds = ? WHERE id = ?",
