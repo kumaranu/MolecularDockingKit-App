@@ -1,0 +1,26 @@
+{
+  "realm": "mdk-local",
+  "enabled": true,
+  "registrationAllowed": true,
+  "registrationEmailAsUsername": true,
+  "loginWithEmailAllowed": true,
+  "verifyEmail": false,
+  "resetPasswordAllowed": false,
+  "accessTokenLifespan": 3600,
+  "passwordPolicy": "length(10)",
+  "clients": [
+    {
+      "clientId": "mdk-local",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://127.0.0.1:18764/auth/callback"],
+      "webOrigins": ["http://127.0.0.1:18764"],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://127.0.0.1:18764/"
+      }
+    }
+  ]
+}

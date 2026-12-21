@@ -261,6 +261,34 @@ def test_custom_target_project_and_jobs_are_persistent_and_local(monkeypatch, tm
     assert client.get(f"/api/targets/{target_id}/input/receptor").status_code == 503
 
 
+def test_public_custom_target_size_limit_counts_combined_utf8_bytes(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_PUBLIC_ORIGIN", "https://dock.example")
+    payload = custom_target_payload()
+    size = len(payload["receptor"].encode("utf-8")) + len(payload["ligand"].encode("utf-8"))
+    monkeypatch.setattr("app.main.MAX_PUBLIC_TARGET_BYTES", size, raising=False)
+
+    assert client.post("/api/targets/custom", json=payload).status_code == 201
+    oversized = {**payload, "receptor": payload["receptor"] + "é"}
+    assert client.post("/api/targets/custom", json=oversized).status_code == 413
+    monkeypatch.delenv("MDK_PUBLIC_ORIGIN")
+    assert client.post("/api/targets/custom", json=oversized).status_code == 201
+
+
+def test_public_validation_errors_do_not_echo_invalid_unicode(monkeypatch):
+    monkeypatch.setenv("MDK_PUBLIC_ORIGIN", "https://dock.example")
+    invalid = {**custom_target_payload(), "receptor": "\ud800"}
+    response = client.post(
+        "/api/targets/custom",
+        content=json.dumps(invalid),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["type"] == "string_unicode"
+    assert "input" not in response.json()["detail"][0]
+
+
 def test_custom_target_rejects_bad_inputs_and_accepts_prepared_mol2(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")

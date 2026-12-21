@@ -3,27 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="same-origin">
   <meta name="theme-color" content="#111b29">
   <title>Molecular Investigation | Research demo</title>
-  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/style.css?v=account-1">
   <script defer src="https://3dmol.csb.pitt.edu/build/3Dmol-min.js"></script>
-  <script defer src="/static/app.js"></script>
+  <script defer src="/static/app.js?v=account-1"></script>
 </head>
 <body>
   <header class="topbar">
     <div class="brand"><span class="brand-icon">◈</span><span>Molecular<span class="brand-light">Discovery</span><small>RESEARCH WORKSPACE</small></span></div>
-    <div class="top-actions"><span class="demo-badge"><span></span> PUBLIC DEMO</span><a href="/docs">API docs ↗</a></div>
+    <div class="top-actions"><span class="demo-badge"><span></span> RESEARCH PREVIEW</span><a href="/docs">API docs ↗</a><div id="account-controls" hidden><span id="account-name"></span><a href="/auth/account">My account</a><form action="/auth/logout" method="post"><button class="secondary-button" type="submit">Sign out</button></form></div></div>
   </header>
   <main>
     <div class="page-heading">
-      <div><div class="eyebrow">WORKSPACE <span>/</span> LOCAL PROJECTS</div><h1>Compound investigation</h1><p>Organize compound sets and review experimental docking jobs.</p></div>
+      <div><div class="eyebrow">WORKSPACE <span>/</span> PROJECTS</div><h1>Compound investigation</h1><p>Organize compound sets and review experimental docking jobs.</p></div>
       <a id="target-source" class="source-link" href="https://www.rcsb.org/structure/3SXR" target="_blank" rel="noopener noreferrer">View PDB entry ↗</a>
     </div>
     <div class="notice"><strong>Research demo.</strong> Compound comparison calculates descriptors and structural similarity. Optional docking is experimental and unvalidated. Neither predicts clinical outcomes. Do not enter confidential data.</div>
     <div class="layout">
       <section class="primary">
         <article class="card analysis-card">
-          <div class="section-header"><div><div class="overline">LOCAL WORKSPACE</div><h2>Projects</h2><p>Create or select a project to save compounds and review its job history.</p></div></div>
+          <div class="section-header"><div><div class="overline">WORKSPACE</div><h2>Projects</h2><p>Create or select a project to save compounds and review its job history.</p></div></div>
           <div class="project-controls">
             <label for="project-select">CURRENT PROJECT</label>
             <select id="project-select" disabled aria-label="Current project"></select>
@@ -45,7 +46,7 @@
             <p class="target-intro">Automatic preparation adds hydrogens at pH 7.4 and may require manual preparation. Select chains before uploading a prepared MOL2. Review all inputs and results.</p>
             <button id="create-target" class="secondary-button" type="button" disabled>Add target</button>
           </details>
-          <div id="project-status" role="status" aria-live="polite">Checking local workspace…</div>
+          <div id="project-status" role="status" aria-live="polite">Checking workspace…</div>
         </article>
         <article class="card results-card">
           <div class="section-header"><div><div class="overline">BENCHMARK CATALOG</div><h2>Eight diverse test cases</h2><p>Public datasets for future docking validation across different protein classes.</p></div><span class="tag">NOT TESTED</span></div>
@@ -69,9 +70,9 @@
           <div id="run-status" role="status" aria-live="polite">Ready to analyze the example set.</div>
         </article>
         <article class="card analysis-card">
-          <div class="section-header"><div><div class="overline">03 &nbsp; EXPERIMENTAL DOCKING</div><h2>Run a local docking batch</h2><p>Dock each listed compound into the selected reference site using a local worker.</p></div><span class="tag">UNVALIDATED</span></div>
-          <p class="target-intro">Each compound gets one exploratory rDock run, not a validated screening protocol. The local worker must be running; do not use confidential data.</p>
-          <div class="analysis-footer"><span id="docking-availability" class="target-intro">Checking local worker setup…</span><button id="dock" class="primary-button" type="button" disabled>Submit docking batch →</button></div>
+          <div class="section-header"><div><div class="overline">03 &nbsp; EXPERIMENTAL DOCKING</div><h2>Run a docking batch</h2><p>Dock each listed compound into the selected reference site using a worker.</p></div><span class="tag">UNVALIDATED</span></div>
+          <p class="target-intro">Each compound gets one exploratory rDock run, not a validated screening protocol. The docking worker must be running; do not use confidential data.</p>
+          <div class="analysis-footer"><span id="docking-availability" class="target-intro">Checking docking availability…</span><button id="dock" class="primary-button" type="button" disabled>Submit docking batch →</button></div>
           <div id="docking-status" role="status" aria-live="polite"></div>
           <div id="docking-result" hidden>
             <div class="notice"><strong>Experimental result.</strong> The docking score is not a measured affinity or evidence of activity. One run is not sufficient for a reliable ranking.</div>
@@ -93,8 +94,8 @@
         </article>
       </section>
       <aside>
-        <div class="card side-card"><div class="overline">PROJECT OVERVIEW</div><h3 id="project-title">Example investigation</h3><p>Local workspace with an experimental reference target.</p><div class="side-divider"></div><div class="side-row"><span>Target</span><strong id="overview-target">BMX kinase</strong></div><div class="side-row"><span>Reference</span><strong id="overview-reference">3SXR</strong></div><div class="side-row"><span>Analysis</span><strong>RDKit / rDock</strong></div><div class="side-row"><span>Data</span><strong>Stored locally</strong></div></div>
-        <div class="card side-card"><div class="overline">WORKFLOW</div><ol class="steps"><li class="active"><span>1</span><div><strong>Inspect target</strong><small>Explore the reference structure</small></div></li><li class="active"><span>2</span><div><strong>Compare compounds</strong><small>Calculate molecular descriptors</small></div></li><li><span>3</span><div><strong>Local docking</strong><small>Optional · experimental</small></div></li></ol></div>
+        <div class="card side-card"><div class="overline">PROJECT OVERVIEW</div><h3 id="project-title">Example investigation</h3><p>Workspace with an experimental reference target.</p><div class="side-divider"></div><div class="side-row"><span>Target</span><strong id="overview-target">BMX kinase</strong></div><div class="side-row"><span>Reference</span><strong id="overview-reference">3SXR</strong></div><div class="side-row"><span>Analysis</span><strong>RDKit / rDock</strong></div><div class="side-row"><span>Data</span><strong>Stored in workspace</strong></div></div>
+        <div class="card side-card"><div class="overline">WORKFLOW</div><ol class="steps"><li class="active"><span>1</span><div><strong>Inspect target</strong><small>Explore the reference structure</small></div></li><li class="active"><span>2</span><div><strong>Compare compounds</strong><small>Calculate molecular descriptors</small></div></li><li><span>3</span><div><strong>Docking</strong><small>Optional · experimental</small></div></li></ol></div>
         <div class="help-card"><span>✦</span><div><strong>Interpret with care</strong><p>Properties and similarity are screening aids, not evidence of binding, safety, or efficacy.</p></div></div>
       </aside>
     </div>

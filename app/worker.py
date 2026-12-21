@@ -385,26 +385,53 @@ def main() -> None:
     if not root or not (Path(root) / "data" / "RbtElements.dat").is_file():
         parser.error("RBT_ROOT is not configured; activate the docking environment.")
     os.environ.setdefault("OPENMM_CPU_THREADS", "1")
-    jobs.data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (jobs.data_dir() / "worker.lock").open("w") as lock:
+    account_mode = os.environ.get("MDK_LOCAL_ACCOUNT") == "1"
+    data_root = jobs.account_data_dir() if account_mode else jobs.data_dir()
+    data_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (data_root / "worker.lock").open("w") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             parser.error("A local worker is already running for this data directory.")
-        jobs.fail_interrupted_jobs()
-        print("Local docking worker ready.", flush=True)
+        initialized: set[str] = set()
+        waiting = False
+        ready = False
+        cursor = 0
         while True:
-            job = jobs.claim_job()
-            if job:
-                print(f"Running job {job['id']}.", flush=True)
-                try:
-                    result = execute(job)
-                except Exception as exc:
-                    logger.exception("Docking job %s failed", job["id"])
-                    jobs.finish_job(job["id"], error=str(exc) or type(exc).__name__)
-                else:
-                    jobs.finish_job(job["id"], result=result)
-                    print(f"Job {job['id']} completed.", flush=True)
+            workspaces = jobs.account_workspaces() if account_mode else ["owner"]
+            if not workspaces:
+                if not waiting:
+                    print("Waiting for the first account to claim the workspace.", flush=True)
+                    waiting = True
+                if args.once:
+                    return
+                time.sleep(2)
+                continue
+            for workspace in workspaces:
+                if workspace not in initialized:
+                    with jobs.account_workspace(workspace):
+                        jobs.fail_interrupted_jobs()
+                    initialized.add(workspace)
+            if not ready:
+                print("Local docking worker ready.", flush=True)
+                ready = True
+            job = None
+            for offset in range(len(workspaces)):
+                index = (cursor + offset) % len(workspaces)
+                with jobs.account_workspace(workspaces[index]):
+                    job = jobs.claim_job()
+                    if job:
+                        cursor = (index + 1) % len(workspaces)
+                        print(f"Running job {job['id']}.", flush=True)
+                        try:
+                            result = execute(job)
+                        except Exception as exc:
+                            logger.exception("Docking job %s failed", job["id"])
+                            jobs.finish_job(job["id"], error=str(exc) or type(exc).__name__)
+                        else:
+                            jobs.finish_job(job["id"], result=result)
+                            print(f"Job {job['id']} completed.", flush=True)
+                        break
             if args.once:
                 return
             if not job:

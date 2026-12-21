@@ -1,3 +1,6 @@
+import sqlite3
+import sys
+
 import pytest
 
 pytest.importorskip("openmm")
@@ -6,6 +9,132 @@ pytest.importorskip("pdbfixer")
 from app import jobs, worker
 from rdkit import Chem
 from rdkit.Chem import AllChem
+
+
+@pytest.fixture
+def worker_environment(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path / "legacy"))
+    monkeypatch.setattr(sys, "argv", ["worker", "--once"])
+    monkeypatch.setattr(worker.shutil, "which", lambda binary: "/usr/bin/tool")
+    rdock_data = tmp_path / "rdock" / "data"
+    rdock_data.mkdir(parents=True)
+    (rdock_data / "RbtElements.dat").touch()
+    monkeypatch.setenv("RBT_ROOT", str(rdock_data.parent))
+
+
+def test_account_worker_waits_for_workspace_owner(monkeypatch, tmp_path, worker_environment):
+    account = tmp_path / "account"
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(account))
+
+    worker.main()
+    assert not (account / "jobs.sqlite3").exists()
+
+    (account / "account.sqlite3").touch()
+    worker.main()
+    assert not (account / "jobs.sqlite3").exists()
+    with sqlite3.connect(account / "account.sqlite3") as db:
+        db.execute("CREATE TABLE owner (singleton INTEGER PRIMARY KEY, subject TEXT NOT NULL)")
+    worker.main()
+    assert not (account / "jobs.sqlite3").exists()
+    with sqlite3.connect(account / "account.sqlite3") as db:
+        db.execute("INSERT INTO owner VALUES (1, 'first')")
+    worker.main()
+    assert (account / "jobs.sqlite3").exists()
+
+
+def test_account_worker_resumes_after_first_sign_in(monkeypatch, tmp_path, worker_environment):
+    account = tmp_path / "account"
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(account))
+    monkeypatch.setattr(sys, "argv", ["worker"])
+    sleeps = []
+
+    class StopPolling(Exception):
+        pass
+
+    def sleep(_seconds):
+        sleeps.append(1)
+        if len(sleeps) == 1:
+            assert not (account / "jobs.sqlite3").exists()
+            with sqlite3.connect(account / "account.sqlite3") as db:
+                db.execute("CREATE TABLE owner (singleton INTEGER PRIMARY KEY, subject TEXT NOT NULL)")
+                db.execute("INSERT INTO owner VALUES (1, 'first')")
+        else:
+            assert (account / "jobs.sqlite3").exists()
+            raise StopPolling
+
+    monkeypatch.setattr(worker.time, "sleep", sleep)
+    with pytest.raises(StopPolling):
+        worker.main()
+    assert len(sleeps) == 2
+
+
+def test_local_worker_still_initializes_without_an_account(monkeypatch, tmp_path, worker_environment):
+    monkeypatch.delenv("MDK_LOCAL_ACCOUNT", raising=False)
+    worker.main()
+    assert (tmp_path / "legacy" / "jobs.sqlite3").exists()
+
+
+def test_account_worker_processes_workspaces_in_turn(monkeypatch, tmp_path, worker_environment):
+    account = tmp_path / "account"
+    account.mkdir()
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(account))
+    monkeypatch.setattr(sys, "argv", ["worker"])
+    with sqlite3.connect(account / "account.sqlite3") as db:
+        db.execute("CREATE TABLE owner (singleton INTEGER PRIMARY KEY, subject TEXT NOT NULL)")
+        db.execute("INSERT INTO owner VALUES (1, 'first')")
+    other = "a" * 64
+    jobs.account_workspace_dir(other).mkdir(mode=0o700, parents=True)
+    with jobs.account_workspace("owner"):
+        owner_first = jobs.create_job("first", "CCO")
+        owner_second = jobs.create_job("second", "CCC")
+    with jobs.account_workspace(other):
+        other_job = jobs.create_job("other", "CCO")
+    processed = []
+
+    def execute(job):
+        processed.append(job["id"])
+        return {"score": -1}
+
+    class StopPolling(Exception):
+        pass
+
+    def sleep(_seconds):
+        raise StopPolling
+
+    monkeypatch.setattr(worker, "execute", execute)
+    monkeypatch.setattr(worker.time, "sleep", sleep)
+    with pytest.raises(StopPolling):
+        worker.main()
+    assert processed == [owner_first, other_job, owner_second]
+    with jobs.account_workspace(other):
+        assert jobs.get_job(other_job)["status"] == "completed"
+        assert jobs.get_job(owner_first) is None
+
+
+def test_account_worker_recovers_interrupted_jobs_in_each_workspace(monkeypatch, tmp_path, worker_environment):
+    account = tmp_path / "account"
+    account.mkdir()
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(account))
+    with sqlite3.connect(account / "account.sqlite3") as db:
+        db.execute("CREATE TABLE owner (singleton INTEGER PRIMARY KEY, subject TEXT NOT NULL)")
+        db.execute("INSERT INTO owner VALUES (1, 'first')")
+    other = "a" * 64
+    jobs.account_workspace_dir(other).mkdir(mode=0o700, parents=True)
+    with jobs.account_workspace("owner"):
+        owner_job = jobs.create_job("owner", "CCO")
+        jobs.claim_job()
+    with jobs.account_workspace(other):
+        other_job = jobs.create_job("other", "CCO")
+        jobs.claim_job()
+    worker.main()
+    with jobs.account_workspace("owner"):
+        assert jobs.get_job(owner_job)["status"] == "failed"
+    with jobs.account_workspace(other):
+        assert jobs.get_job(other_job)["status"] == "failed"
 
 
 def test_batch_reference_is_reused_and_incomplete_cache_is_rebuilt(monkeypatch, tmp_path):

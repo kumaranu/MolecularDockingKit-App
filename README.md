@@ -23,6 +23,90 @@ Open [localhost:8000](http://127.0.0.1:8000). The 3D viewer requires internet
 access; compound comparison works without it once dependencies are installed.
 API documentation is available at [localhost:8000/docs](http://127.0.0.1:8000/docs).
 
+## Try a personal account locally
+
+This optional **private multi-account test** uses a local Keycloak server. It is not a
+hosted service and is not suitable for confidential data: email is not verified,
+data is unencrypted, and the development identity server is not production
+configured. Keep both services on localhost.
+
+Each account has a separate workspace under `var-account/`, separate from existing
+projects in `var/`. The first account retains any previously claimed account
+workspace. Back up both the Keycloak data and `var-account/` if needed.
+Each account can submit up to 100 docking jobs per UTC day; each compound in a
+batch counts as one job, including jobs that subsequently fail.
+
+With Conda and `curl` installed, prepare Keycloak once:
+
+```bash
+mkdir -p var/identity-runtime
+conda create -y --prefix "$PWD/var/identity-runtime/java" -c conda-forge openjdk=21
+curl -fL https://github.com/keycloak/keycloak/releases/download/26.8.3/keycloak-26.8.3.tar.gz -o var/identity-runtime/keycloak.tar.gz
+echo '93c1f35fe34d210332c54f16ce7feb6e01b4da456baa5d6700d18125b98e2641  var/identity-runtime/keycloak.tar.gz' | sha256sum -c
+tar -xzf var/identity-runtime/keycloak.tar.gz -C var/identity-runtime
+mkdir -p var/identity-runtime/keycloak-26.8.3/data/import
+cp keycloak/mdk-local-realm.json var/identity-runtime/keycloak-26.8.3/data/import/
+```
+
+In one terminal, start Keycloak. Choose an admin password when prompted:
+
+```bash
+export JAVA_HOME="$PWD/var/identity-runtime/java"
+export KC_BOOTSTRAP_ADMIN_USERNAME=localadmin
+read -rs -p 'Keycloak admin password: ' KC_BOOTSTRAP_ADMIN_PASSWORD; echo
+export KC_BOOTSTRAP_ADMIN_PASSWORD
+var/identity-runtime/keycloak-26.8.3/bin/kc.sh start-dev --http-host=127.0.0.1 --http-port=8081 --import-realm
+```
+
+In another terminal, start the app and open
+[127.0.0.1:18764](http://127.0.0.1:18764):
+
+```bash
+export MDK_ACCOUNT_SECRET="$(openssl rand -hex 32)"
+MDK_LOCAL_ACCOUNT=1 MDK_ENABLE_LOCAL_JOBS=1 .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 18764
+```
+
+Choose **Continue to sign in**, then **Register**. Each account gets its own
+workspace; use a test email and password. Sign-out may require confirmation in
+Keycloak. **My account** opens Keycloak's account management page for profile
+and security settings. Password recovery appears on the sign-in screen only
+when configured in Keycloak with working email delivery; it is not enabled in
+the included development realm. If using VS Code remotely, privately forward
+both ports 18764 and 8081 to your machine; never make them public.
+
+To run docking in this mode, start the worker in another terminal with
+`MDK_LOCAL_ACCOUNT=1`:
+
+```bash
+MDK_LOCAL_ACCOUNT=1 conda run --no-capture-output --prefix "$PWD/.rdock-env" python -m app.worker
+```
+
+The worker waits until the first account signs in, then serves all account
+workspaces in turn.
+With `--once`, it exits without processing a job if no account has claimed it.
+
+Google, Microsoft, and GitHub sign-in can be configured as identity providers in
+Keycloak, but each requires its own provider setup and credentials. They are
+not preconfigured or tested here. Company accounts and organization isolation
+are not implemented.
+
+`MDK_PUBLIC_ORIGIN` enables experimental HTTPS account handling for staging
+behind a trusted, correctly configured reverse proxy. It also requires
+`MDK_LOCAL_ACCOUNT=1` and a canonical HTTPS origin. This setting alone does not
+make the application safe to expose publicly: production identity, proxy trust,
+resource limits, isolation, backups, and end-to-end testing are still required.
+In this staging mode, custom targets are limited to 100 MB (100,000,000 bytes)
+for the combined UTF-8 receptor and ligand contents. This application-level
+check happens after the request is received and is not a request-body or
+per-account storage limit. Per-account storage limits and per-job runtime
+limits are not enforced by the application. Leave the setting unset for the
+localhost setup above.
+
+For an identity service configured to verify email, set
+`MDK_REQUIRE_VERIFIED_EMAIL=1` to reject sign-ins without a verified email
+claim. This app-side check does not configure verification or email delivery
+in Keycloak.
+
 ## Compare compounds
 
 1. Use the example compounds, enter `name,SMILES` pairs, or import a CSV/TSV file.
