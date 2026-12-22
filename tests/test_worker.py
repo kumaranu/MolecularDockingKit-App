@@ -140,6 +140,8 @@ def test_account_worker_recovers_interrupted_jobs_in_each_workspace(monkeypatch,
 
 
 def test_job_timeout_stops_process_group(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("MDK_LOCAL_ACCOUNT", raising=False)
     started = tmp_path / "child-started"
     marker = tmp_path / "child-finished"
     original_popen = subprocess.Popen
@@ -165,8 +167,17 @@ def test_job_timeout_stops_process_group(monkeypatch, tmp_path):
 def test_job_subprocess_reports_failure(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
     monkeypatch.delenv("MDK_LOCAL_ACCOUNT", raising=False)
+    original_temporary_file = worker.tempfile.TemporaryFile
+    result_directories = []
+
+    def temporary_file(*args, **kwargs):
+        result_directories.append(kwargs.get("dir"))
+        return original_temporary_file(*args, **kwargs)
+
+    monkeypatch.setattr(worker.tempfile, "TemporaryFile", temporary_file)
     with pytest.raises(RuntimeError, match="Unknown docking target"):
         worker.execute_with_timeout({"id": "test", "target_id": "missing"}, "owner", 30)
+    assert result_directories == [tmp_path]
 
 
 def test_worker_timeout_marks_job_failed(monkeypatch, worker_environment):

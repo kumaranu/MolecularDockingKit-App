@@ -379,7 +379,7 @@ def execute(job: dict) -> dict:
 
 
 def execute_with_timeout(job: dict, workspace: str, timeout: float) -> dict:
-    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8") as result_file:
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", dir=jobs.data_dir()) as result_file:
         process = subprocess.Popen(
             [sys.executable, "-m", "app.worker", "--execute-job", str(result_file.fileno())],
             stdin=subprocess.PIPE, text=True, pass_fds=(result_file.fileno(),),
