@@ -35,6 +35,7 @@ projects in `var/`. The first account retains any previously claimed account
 workspace. Back up both the Keycloak data and `var-account/` if needed.
 Each account can submit up to 100 docking jobs per UTC day; each compound in a
 batch counts as one job, including jobs that subsequently fail.
+The docking page shows the current account's daily job usage.
 
 With Conda and `curl` installed, prepare Keycloak once:
 

@@ -6,9 +6,9 @@
   <meta name="referrer" content="same-origin">
   <meta name="theme-color" content="#111b29">
   <title>Molecular Investigation | Research demo</title>
-  <link rel="stylesheet" href="/static/style.css?v=account-1">
+  <link rel="stylesheet" href="/static/style.css?v=account-2">
   <script defer src="https://3dmol.csb.pitt.edu/build/3Dmol-min.js"></script>
-  <script defer src="/static/app.js?v=account-1"></script>
+  <script defer src="/static/app.js?v=account-2"></script>
 </head>
 <body>
   <header class="topbar">
@@ -85,6 +85,7 @@
       <article class="card analysis-card">
         <div class="section-header"><div><div class="overline">03 &nbsp; RUN</div><h2>Submit docking</h2><p>Each compound receives one experimental rDock run.</p></div><span class="tag">UNVALIDATED</span></div>
         <div class="analysis-footer"><span id="docking-availability" class="target-intro">Checking docking availability…</span><button id="dock" class="primary-button" type="button" disabled>Submit docking batch →</button></div>
+        <div id="account-job-quota" class="target-intro" role="status" aria-live="polite" hidden></div>
         <div id="submission-status" role="status" aria-live="polite"></div>
       </article>
       <article class="card results-card">

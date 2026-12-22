@@ -207,6 +207,20 @@ def save_compounds(project_id: str, compounds: list[dict]) -> bool:
         return result.rowcount == 1
 
 
+def _daily_job_usage(db: sqlite3.Connection) -> tuple[int, str]:
+    row = db.execute(
+        """SELECT COUNT(*), strftime('%Y-%m-%dT00:00:00Z', 'now', '+1 day')
+           FROM jobs WHERE created_at >= date('now') AND created_at < date('now', '+1 day')"""
+    ).fetchone()
+    return row[0], row[1]
+
+
+def account_daily_job_quota() -> dict[str, int | str]:
+    with closing(connect()) as db:
+        used, resets_at = _daily_job_usage(db)
+    return {"used": used, "limit": ACCOUNT_DAILY_JOB_LIMIT, "resets_at": resets_at}
+
+
 def create_jobs(
     project_id: str, compounds: list[dict], *, save_input: bool = True
 ) -> tuple[str, list[str]]:
@@ -218,9 +232,7 @@ def create_jobs(
         if project is None:
             raise LookupError("Project not found.")
         if os.environ.get("MDK_LOCAL_ACCOUNT") == "1":
-            submitted = db.execute(
-                "SELECT COUNT(*) FROM jobs WHERE created_at >= date('now') AND created_at < date('now', '+1 day')"
-            ).fetchone()[0]
+            submitted, _ = _daily_job_usage(db)
             if submitted + len(compounds) > ACCOUNT_DAILY_JOB_LIMIT:
                 raise DailyJobLimitExceeded(
                     f"Daily limit of {ACCOUNT_DAILY_JOB_LIMIT} docking jobs would be exceeded; it resets at midnight UTC."
