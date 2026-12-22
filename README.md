@@ -35,6 +35,7 @@ projects in `var/`. The first account retains any previously claimed account
 workspace. Back up both the Keycloak data and `var-account/` if needed.
 Each account can submit up to 100 docking jobs per UTC day; each compound in a
 batch counts as one job, including jobs that subsequently fail.
+Deleting a job does not restore its daily submission allowance.
 The docking page shows the current account's daily job usage.
 
 With Conda and `curl` installed, prepare Keycloak once:
@@ -72,8 +73,22 @@ workspace; use a test email and password. Sign-out may require confirmation in
 Keycloak. **My account** shows approximate account storage, saved inputs, and
 docking and comparison history; **Profile and security** opens Keycloak's
 account management page. Storage includes the workspace database and docking
-files but excludes shared identity data and other accounts. Original upload
+files but excludes shared identity data and other accounts. Remaining space is
+an estimate against a 1,024 MB (1,024,000,000-byte) target, not an enforced
+quota; the actual available server disk space may be lower. Original upload
 filenames are not retained, and result files are generated as downloads.
+**Export account** downloads a ZIP of saved projects, custom target inputs,
+docking records (including saved poses), and comparisons as JSON. It does not
+include internal docking working files, account credentials, or identity data;
+it is not a complete server backup. Only one export per account can run at a
+time. The server temporarily copies the account database outside the workspace
+while streaming the archive, so sufficient server disk space is required.
+Account data can be deleted from the dashboard. Queued and running jobs cannot
+be deleted, and projects and targets cannot be deleted while referenced by jobs
+or projects. Built-in projects can have their saved compounds cleared but cannot
+be deleted. Deletion is permanent. Account databases are upgraded to SQLite
+auto-vacuum to reclaim space, which may temporarily require additional disk
+space when an existing database is first opened after this update.
 Only comparisons run in account mode after this feature was added are saved;
 older unsaved comparisons cannot be recovered. Password recovery appears on the sign-in screen only
 when configured in Keycloak with working email delivery; it is not enabled in

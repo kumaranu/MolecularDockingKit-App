@@ -6,7 +6,7 @@
   <meta name="referrer" content="same-origin">
   <title>My account | Molecular Investigation</title>
   <link rel="stylesheet" href="/static/style.css?v=account-2">
-  <script defer src="/static/account.js?v=3"></script>
+  <script defer src="/static/account.js?v=4"></script>
 </head>
 <body>
   <header class="topbar">
@@ -20,10 +20,10 @@
     <div class="primary">
       <article class="card analysis-card">
         <div class="section-header"><div><h2>Storage</h2><p id="storage-usage" role="status">Loading storage usage…</p></div></div>
-        <p class="target-intro">Approximate logical size of your workspace database, docking files, and cached inputs. Shared identity data and other accounts are excluded. This is not a storage limit.</p>
+        <p class="target-intro">Approximate logical size of your workspace database, docking files, and cached inputs. Shared identity data and other accounts are excluded. The 1,024 MB target is not enforced; available server disk space may be lower.</p>
       </article>
       <article class="card results-card">
-        <div class="section-header"><div><h2>Saved inputs and results</h2><p>Original upload filenames are not retained. Result downloads are generated from saved calculations.</p></div></div>
+        <div class="section-header"><div><h2>Saved inputs and results</h2><p>Original upload filenames are not retained. Result downloads are generated from saved calculations.</p></div><a class="secondary-button" href="/api/account/export">Export account</a></div>
         <p id="files-status" class="target-intro" role="status">Loading files…</p>
         <div class="table-wrap"><table class="job-table"><thead><tr><th>ITEM</th><th>TYPE</th><th>ACTION</th></tr></thead><tbody id="account-files"></tbody></table></div>
       </article>

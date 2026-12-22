@@ -1,14 +1,17 @@
 from concurrent.futures import ThreadPoolExecutor
+import io
+import json
 import sqlite3
 from threading import Barrier
 import time
+import zipfile
 
 import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app import auth, jobs
+from app import account_export, auth, jobs
 from app.main import app as local_app
 
 
@@ -333,6 +336,8 @@ def test_account_dashboard_saves_comparisons_and_isolates_history(account_client
     assert dashboard.headers["cache-control"] == "no-store"
     data = dashboard.json()
     assert data["storage_bytes"] > 0
+    assert data["storage_target_bytes"] == 1_024_000_000
+    assert data["storage_target_remaining_bytes"] == max(0, 1_024_000_000 - data["storage_bytes"])
     assert {target["id"] for target in data["targets"]} == {target_id}
     assert project_id in {project["id"] for project in data["projects"]}
     assert data["docking_jobs"][0]["id"] == job["id"]
@@ -383,6 +388,154 @@ def test_account_storage_excludes_shared_data_and_rejects_symlinks(monkeypatch, 
         assert jobs.account_storage_bytes() == 200
 
 
+@pytest.mark.parametrize(("used", "remaining"), [
+    (0, 1_024_000_000),
+    (1_023_999_999, 1),
+    (1_024_000_000, 0),
+    (1_024_000_001, 0),
+])
+def test_account_storage_target_remaining_is_an_estimate(account_clients, monkeypatch, used, remaining):
+    first, _, _, _, _ = account_clients
+    monkeypatch.setattr(jobs, "account_storage_bytes", lambda: used)
+    data = first.get("/api/account/dashboard").json()
+    assert data["storage_bytes"] == used
+    assert data["storage_target_bytes"] == 1_024_000_000
+    assert data["storage_target_remaining_bytes"] == remaining
+
+
+def test_account_export_contains_saved_records_and_excludes_other_accounts(account_clients):
+    first, second, project_id, target_id, _ = account_clients
+    compound = {"name": "ethanol", "smiles": "CCO"}
+    assert first.post("/api/analysis", json={"compounds": [compound]}).status_code == 200
+    job_id = first.post("/api/docking/jobs", json={"compound": compound}).json()["id"]
+    with jobs.account_workspace("owner"):
+        jobs.save_compounds(project_id, [compound])
+        jobs.finish_job(job_id, result={"score": -3.2, "pose_sdf": "saved pose"})
+    assert second.post("/api/analysis", json={"compounds": [{"name": "other", "smiles": "CCC"}]}).status_code == 200
+
+    response = first.get("/api/account/export")
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert response.headers["cache-control"] == "no-store"
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        names = archive.namelist()
+        assert json.loads(archive.read(f"projects/{project_id}.json"))["compounds"] == [compound]
+        assert json.loads(archive.read(f"custom_targets/{target_id}.json"))["receptor"] == "receptor"
+        assert json.loads(archive.read(f"jobs/{job_id}.json"))["result"]["pose_sdf"] == "saved pose"
+        comparisons = [name for name in names if name.startswith("comparisons/")]
+        assert len(comparisons) == 1
+        assert json.loads(archive.read(comparisons[0]))["result"]["results"][0]["name"] == "ethanol"
+        assert all(not name.startswith("users/") for name in names)
+    with zipfile.ZipFile(io.BytesIO(second.get("/api/account/export").content)) as archive:
+        assert f"custom_targets/{target_id}.json" not in archive.namelist()
+        assert f"jobs/{job_id}.json" not in archive.namelist()
+
+
+def test_account_export_uses_snapshot_and_limits_concurrent_exports(account_clients):
+    first, _, _, _, _ = account_clients
+    with jobs.account_workspace("owner"):
+        export = account_export.AccountExport()
+        snapshot_path = export.database
+        target_id = jobs.create_custom_target("Later", "receptor", "mol2", "ligand", "sdf", "prepared", None)
+    assert first.get("/api/account/export").status_code == 409
+    with zipfile.ZipFile(io.BytesIO(b"".join(export.stream()))) as archive:
+        assert f"custom_targets/{target_id}.json" not in archive.namelist()
+    assert not snapshot_path.exists()
+    assert first.get("/api/account/export").status_code == 200
+
+
+def test_account_deletion_protects_active_jobs_dependencies_and_other_accounts(account_clients):
+    first, second, _, target_id, tmp_path = account_clients
+    with jobs.account_workspace("owner"):
+        project_id = jobs.create_project("Target project", target_id)["id"]
+        batch_id, job_ids = jobs.create_jobs(project_id, [{"name": "ethanol", "smiles": "CCO"}] * 2)
+    root = tmp_path / "account"
+    for job_id in job_ids:
+        directory = root / "jobs" / job_id
+        directory.mkdir(parents=True)
+        (directory / "pose.sd").write_text("pose")
+    batch = root / "batches" / batch_id
+    batch.mkdir(parents=True)
+    (batch / "ready").write_text("ready")
+
+    assert second.delete(f"/api/account/projects/{project_id}").status_code == 404
+    assert first.delete(f"/api/account/targets/{target_id}").status_code == 409
+    assert first.delete(f"/api/account/projects/{project_id}").status_code == 409
+    assert first.delete(f"/api/account/docking-jobs/{job_ids[0]}").status_code == 409
+    with jobs.account_workspace("owner"):
+        jobs.finish_job(job_ids[0], error="failed")
+        jobs.finish_job(job_ids[1], result={"score": -1})
+    assert first.delete(f"/api/account/docking-jobs/{job_ids[0]}").status_code == 204
+    assert not (root / "jobs" / job_ids[0]).exists()
+    assert batch.exists()
+    assert first.get("/api/account/job-quota").json()["used"] == 2
+    assert first.delete(f"/api/account/projects/{project_id}").status_code == 409
+    assert first.delete(f"/api/account/docking-jobs/{job_ids[1]}").status_code == 204
+    assert not batch.exists()
+    assert first.get("/api/account/job-quota").json()["used"] == 2
+    assert first.delete(f"/api/account/projects/{project_id}").status_code == 204
+    assert first.delete(f"/api/account/targets/{target_id}").status_code == 204
+    assert first.delete("/api/account/projects/default").status_code == 409
+    assert first.delete("/api/account/project-compounds/default").status_code == 204
+
+
+def test_account_deletion_of_comparison_is_scoped(account_clients):
+    first, second, _, _, _ = account_clients
+    response = first.post("/api/analysis", json={"compounds": [{"name": "ethanol", "smiles": "CCO"}]})
+    assert response.status_code == 200
+    comparison_id = first.get("/api/account/dashboard").json()["comparisons"][0]["id"]
+    assert second.delete(f"/api/account/comparisons/{comparison_id}").status_code == 404
+    assert first.delete(f"/api/account/comparisons/{comparison_id}").status_code == 204
+    assert first.get(f"/api/account/comparisons/{comparison_id}").status_code == 404
+
+
+def test_account_deletion_reclaims_database_pages(account_clients):
+    first, _, _, _, tmp_path = account_clients
+    with jobs.account_workspace("owner"):
+        target_id = jobs.create_custom_target("Large", "x" * 2_000_000, "mol2", "ligand", "sdf", "prepared", None)
+    database = tmp_path / "account" / "jobs.sqlite3"
+    before = database.stat().st_size
+    assert first.delete(f"/api/account/targets/{target_id}").status_code == 204
+    assert database.stat().st_size < before - 1_000_000
+
+
+def test_account_deletion_rejects_symlinked_job_files(account_clients):
+    first, _, _, _, tmp_path = account_clients
+    with jobs.account_workspace("owner"):
+        job_id = jobs.create_job("ethanol", "CCO")
+        jobs.finish_job(job_id, error="failed")
+    external = tmp_path / "external"
+    external.mkdir()
+    (external / "keep").write_text("keep")
+    directory = tmp_path / "account" / "jobs"
+    directory.mkdir()
+    (directory / job_id).symlink_to(external, target_is_directory=True)
+    assert first.delete(f"/api/account/docking-jobs/{job_id}").status_code == 500
+    assert (external / "keep").read_text() == "keep"
+    assert first.get(f"/api/account/docking-jobs/{job_id}").status_code == 200
+
+
+def test_existing_account_database_is_upgraded_without_losing_usage(monkeypatch, tmp_path):
+    root = tmp_path / "account"
+    root.mkdir()
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path / "legacy"))
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(root))
+    with sqlite3.connect(root / "jobs.sqlite3") as db:
+        db.execute("""CREATE TABLE jobs (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, smiles TEXT NOT NULL, status TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, result TEXT, error TEXT
+        )""")
+        db.execute("INSERT INTO jobs (id, name, smiles, status) VALUES (?, ?, ?, ?)",
+                   ("a" * 32, "ethanol", "CCO", "failed"))
+    with jobs.account_workspace("owner"):
+        assert jobs.account_daily_job_quota()["used"] == 1
+        assert jobs.delete_account_record("docking-jobs", "a" * 32)
+        assert jobs.account_daily_job_quota()["used"] == 1
+    with sqlite3.connect(root / "jobs.sqlite3") as db:
+        assert db.execute("PRAGMA auto_vacuum").fetchone()[0] == 1
+
+
 def test_concurrent_accounts_keep_request_workspaces_isolated(account_clients):
     first, second, _, _, _ = account_clients
     barrier = Barrier(2)
@@ -420,7 +573,6 @@ def test_account_daily_limit_is_atomic_and_resets_per_utc_day(account_clients):
     assert usage.json()["limit"] == 100
     assert usage.json()["resets_at"].endswith("T00:00:00Z")
     assert second.get("/api/account/job-quota").json()["used"] == 0
-    first_job = response.json()["job_ids"][0]
     assert first.post(url, json={"compounds": [compound] * 2}).status_code == 429
     assert len(first.get("/api/projects/default/jobs").json()) == 99
     assert first.get("/api/projects/default").json()["compounds"] == [compound] * 99
@@ -431,7 +583,7 @@ def test_account_daily_limit_is_atomic_and_resets_per_utc_day(account_clients):
     assert second.post(url, json={"compounds": [compound] * 100}).status_code == 202
     assert second.post("/api/docking/jobs", json={"compound": compound}).status_code == 429
     with sqlite3.connect(tmp_path / "account" / "jobs.sqlite3") as db:
-        db.execute("UPDATE jobs SET created_at = datetime('now', '-1 day') WHERE id = ?", (first_job,))
+        db.execute("UPDATE job_submissions SET count = count - 1 WHERE day = date('now')")
     assert first.get("/api/account/job-quota").json()["used"] == 99
     assert second.get("/api/account/job-quota").json()["used"] == 100
     assert first.post("/api/docking/jobs", json={"compound": compound}).status_code == 202

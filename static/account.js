@@ -4,8 +4,8 @@ let selectedFilename = "";
 let refreshId = 0;
 let dockingEnabled = false;
 
-async function request(url) {
-  const response = await fetch(url, { cache: "no-store" });
+async function request(url, options = {}) {
+  const response = await fetch(url, { ...options, cache: "no-store" });
   if (!response.ok) {
     const data = await response.json().catch(() => null);
     throw new Error(typeof data?.detail === "string" ? data.detail : `Request failed (${response.status}).`);
@@ -52,21 +52,34 @@ function jsonFile(data, filename) {
   download(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), filename);
 }
 
-function fileRow(body, name, type, action) {
+function fileRow(body, name, type, action, remove) {
   const row = document.createElement("tr");
   cell(row, name);
   cell(row, type);
-  cell(row, "").appendChild(button("Download", action));
+  const actions = cell(row, "");
+  if (action) actions.appendChild(button("Download", action));
+  if (remove) actions.appendChild(button(remove.label, remove.action));
   body.appendChild(row);
 }
 
+function deleteAction(kind, id, label, message) {
+  return {
+    label,
+    action: async () => {
+      if (!confirm(message)) return;
+      await request(`/api/account/${kind}/${encodeURIComponent(id)}`, { method: "DELETE" });
+      await refreshAccount();
+    },
+  };
+}
+
 function formatBytes(bytes) {
-  if (bytes < 1024) return `${bytes} bytes`;
-  const units = ["KiB", "MiB", "GiB", "TiB"];
-  let value = bytes / 1024;
+  if (bytes < 1000) return `${bytes} bytes`;
+  const units = ["KB", "MB"];
+  let value = bytes / 1000;
   let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
+  while (value >= 1000 && unit < units.length - 1) {
+    value /= 1000;
     unit += 1;
   }
   return `${value.toFixed(2)} ${units[unit]} (${bytes.toLocaleString()} bytes)`;
@@ -120,7 +133,8 @@ async function refreshAccount() {
     dockingEnabled = data.docking_enabled;
     selectedResult = null;
     byId("account-result").hidden = true;
-    byId("storage-usage").textContent = `${formatBytes(data.storage_bytes)} used`;
+    const overTarget = Math.max(0, data.storage_bytes - data.storage_target_bytes);
+    byId("storage-usage").textContent = `${formatBytes(data.storage_bytes)} used · ${formatBytes(data.storage_target_remaining_bytes)} estimated remaining to the ${formatBytes(data.storage_target_bytes)} target${overTarget ? ` · ${formatBytes(overTarget)} over target` : ""}`;
 
     const files = byId("account-files");
     const docking = byId("account-docking");
@@ -135,14 +149,19 @@ async function refreshAccount() {
         fileRow(files, `${target.name} — ${kind}.${format}`, "Custom target input", async () => {
           const response = await request(`/api/account/targets/${encodeURIComponent(target.id)}/${kind}`);
           download(await response.blob(), `${target.id}-${kind}.${format}`);
-        });
+        }, deleteAction("targets", target.id, "Delete target", `Delete ${target.name} and both its inputs? This cannot be undone.`));
       }
     }
     for (const project of data.projects) {
-      fileRow(files, project.name, "Saved project compounds (JSON export)", async () => {
-        const projectData = await (await request(`/api/account/projects/${encodeURIComponent(project.id)}/compounds`)).json();
-        jsonFile(projectData.compounds, `project-${project.id}-compounds.json`);
-      });
+      if (project.has_compounds) {
+        fileRow(files, project.name, "Saved project compounds (JSON export)", async () => {
+          const projectData = await (await request(`/api/account/projects/${encodeURIComponent(project.id)}/compounds`)).json();
+          jsonFile(projectData.compounds, `project-${project.id}-compounds.json`);
+        }, deleteAction("project-compounds", project.id, "Clear compounds", `Clear the saved compounds in ${project.name}? This cannot be undone.`));
+      }
+      if (project.id !== "default" && !project.id.startsWith("benchmark-")) {
+        fileRow(files, project.name, "Project", null, deleteAction("projects", project.id, "Delete project", `Delete ${project.name} and its saved compounds? This cannot be undone.`));
+      }
     }
     for (const job of data.docking_jobs) {
       const url = `/api/account/docking-jobs/${encodeURIComponent(job.id)}`;
@@ -152,7 +171,12 @@ async function refreshAccount() {
       cell(row, job.status);
       cell(row, job.score == null ? "—" : job.score.toFixed(3));
       cell(row, job.created_at);
-      cell(row, "").appendChild(button("View", async () => showDocking(await (await request(url)).json())));
+      const actions = cell(row, "");
+      actions.appendChild(button("View", async () => showDocking(await (await request(url)).json())));
+      if (["completed", "failed"].includes(job.status)) {
+        const remove = deleteAction("docking-jobs", job.id, "Delete", `Delete the ${job.name} docking job and its files? This cannot be undone.`);
+        actions.appendChild(button(remove.label, remove.action));
+      }
       docking.appendChild(row);
       if (job.status === "completed") {
         const label = `${job.name} — ${job.project_name || "Unknown project"} — ${job.created_at} UTC`;
@@ -174,7 +198,10 @@ async function refreshAccount() {
       cell(row, comparison.created_at);
       cell(row, comparison.target);
       cell(row, String(comparison.compound_count));
-      cell(row, "").appendChild(button("View", async () => showComparison(await (await request(url)).json(), comparison.id)));
+      const actions = cell(row, "");
+      actions.appendChild(button("View", async () => showComparison(await (await request(url)).json(), comparison.id)));
+      const remove = deleteAction("comparisons", comparison.id, "Delete", "Delete this comparison? This cannot be undone.");
+      actions.appendChild(button(remove.label, remove.action));
       comparisons.appendChild(row);
       fileRow(files, `Comparison ${comparison.created_at}`, "Comparison result (JSON export)", async () => {
         jsonFile(await (await request(url)).json(), `comparison-${comparison.id}.json`);
