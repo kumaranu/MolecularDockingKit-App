@@ -12,6 +12,8 @@ let historyLoading = null;
 let workspaceEnabled = false;
 let currentTargetId = "3sxr";
 let targetCatalog = [];
+let accountAuthenticated = false;
+let quotaRequestId = 0;
 
 async function requestJson(url, options) {
   const response = await fetch(url, options);
@@ -20,6 +22,21 @@ async function requestJson(url, options) {
     throw new Error(typeof data.detail === "string" ? data.detail : "Check the submitted data.");
   }
   return data;
+}
+
+async function refreshDailyQuota() {
+  if (!accountAuthenticated) return;
+  const requestId = ++quotaRequestId;
+  const status = byId("account-job-quota");
+  status.hidden = false;
+  try {
+    const quota = await requestJson("/api/account/job-quota");
+    if (requestId === quotaRequestId) {
+      status.textContent = `${quota.used} / ${quota.limit} daily docking jobs used. Resets at midnight UTC.`;
+    }
+  } catch (error) {
+    if (requestId === quotaRequestId) status.textContent = `Could not load daily job quota: ${error.message}`;
+  }
 }
 
 function markProjectDirty() {
@@ -554,6 +571,7 @@ async function runDocking() {
     byId("submission-status").textContent = `Docking unavailable: ${error.message}`;
   } finally {
     setProjectBusy(false);
+    refreshDailyQuota();
   }
 }
 
@@ -663,7 +681,10 @@ byId("create-target").addEventListener("click", createTarget);
 byId("custom-preparation").addEventListener("change", () => {
   byId("custom-chain").disabled = byId("custom-preparation").value === "prepared";
 });
-byId("refresh-jobs").addEventListener("click", refreshHistory);
+byId("refresh-jobs").addEventListener("click", () => {
+  refreshHistory();
+  refreshDailyQuota();
+});
 byId("reference-details").addEventListener("toggle", () => {
   if (byId("reference-details").open) initViewer(currentTargetId);
 });
@@ -697,8 +718,11 @@ fetch("/api/auth/session").then((response) => {
   return null;
 }).then((session) => {
   if (session?.authenticated) {
+    accountAuthenticated = true;
     byId("account-name").textContent = session.name;
     byId("account-controls").hidden = false;
+    refreshDailyQuota();
+    setInterval(() => { if (!document.hidden) refreshDailyQuota(); }, 60000);
   }
 }).catch((error) => {
   byId("project-status").textContent = error.message;
