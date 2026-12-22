@@ -69,8 +69,13 @@ MDK_LOCAL_ACCOUNT=1 MDK_ENABLE_LOCAL_JOBS=1 .venv/bin/python -m uvicorn app.main
 
 Choose **Continue to sign in**, then **Register**. Each account gets its own
 workspace; use a test email and password. Sign-out may require confirmation in
-Keycloak. **My account** opens Keycloak's account management page for profile
-and security settings. Password recovery appears on the sign-in screen only
+Keycloak. **My account** shows approximate account storage, saved inputs, and
+docking and comparison history; **Profile and security** opens Keycloak's
+account management page. Storage includes the workspace database and docking
+files but excludes shared identity data and other accounts. Original upload
+filenames are not retained, and result files are generated as downloads.
+Only comparisons run in account mode after this feature was added are saved;
+older unsaved comparisons cannot be recovered. Password recovery appears on the sign-in screen only
 when configured in Keycloak with working email delivery; it is not enabled in
 the included development realm. If using VS Code remotely, privately forward
 both ports 18764 and 8081 to your machine; never make them public.
@@ -116,7 +121,9 @@ in Keycloak.
 1. Use the example compounds, enter `name,SMILES` pairs, or import a CSV/TSV file.
 2. Select **Run comparison** to calculate descriptors and similarity to the
    first compound.
-3. Export JSON to keep the results. Comparison results are not saved to projects.
+3. Export JSON to keep the results. Comparisons are saved to the account
+   dashboard in account mode, but are not saved to projects or in local
+   single-user mode.
 
 Comparison supports molecules with at most 150 atoms each.
 
