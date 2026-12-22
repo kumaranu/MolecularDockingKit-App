@@ -11,8 +11,8 @@ from pathlib import Path
 
 import httpx
 from authlib.integrations.starlette_client import OAuth, OAuthError
-from fastapi import FastAPI, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -152,8 +152,53 @@ def configure_account(app: FastAPI) -> None:
         response.headers["Cache-Control"] = "no-store"
         return jobs.account_daily_job_quota()
 
+    @app.get("/api/account/dashboard")
+    def dashboard(response: Response) -> dict:
+        response.headers["Cache-Control"] = "no-store"
+        return jobs.account_dashboard()
+
+    @app.get("/api/account/comparisons/{comparison_id}")
+    def comparison(comparison_id: str, response: Response) -> dict:
+        response.headers["Cache-Control"] = "no-store"
+        result = jobs.get_comparison(comparison_id)
+        if result is None:
+            raise HTTPException(404, "Comparison not found.")
+        return result
+
+    @app.get("/api/account/docking-jobs/{job_id}")
+    def account_job(job_id: str, response: Response) -> dict:
+        response.headers["Cache-Control"] = "no-store"
+        job = jobs.get_job(job_id)
+        if job is None:
+            raise HTTPException(404, "Docking job not found.")
+        return job
+
+    @app.get("/api/account/projects/{project_id}/compounds")
+    def account_project_compounds(project_id: str, response: Response) -> dict:
+        response.headers["Cache-Control"] = "no-store"
+        project = jobs.get_project(project_id)
+        if project is None or project["compounds"] is None:
+            raise HTTPException(404, "Saved project compounds not found.")
+        return {"compounds": project["compounds"]}
+
+    @app.get("/api/account/targets/{target_id}/{kind}")
+    def account_target_input(target_id: str, kind: str) -> PlainTextResponse:
+        if kind not in {"receptor", "ligand"}:
+            raise HTTPException(404, "Target input not found.")
+        target = jobs.get_custom_target(target_id)
+        if target is None:
+            raise HTTPException(404, "Target input not found.")
+        return PlainTextResponse(target[kind], headers={"Cache-Control": "no-store"})
+
     @app.get("/auth/account")
-    async def account():
+    async def account(request: Request):
+        user = request.session.get("user")
+        if not user or not user.get("workspace") or user["expires"] <= time.time():
+            return RedirectResponse(origin, status_code=303)
+        return FileResponse(ROOT / "static" / "account.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/auth/profile")
+    async def profile():
         return RedirectResponse(f"{issuer}/account/", status_code=303)
 
     @app.post("/auth/logout")

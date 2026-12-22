@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="same-origin">
+  <title>My account | Molecular Investigation</title>
+  <link rel="stylesheet" href="/static/style.css?v=account-2">
+  <script defer src="/static/account.js?v=3"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Molecular<span class="brand-light">Discovery</span></div>
+    <div class="top-actions"><a href="/">← Workspace</a><a href="/auth/profile">Profile and security ↗</a></div>
+  </header>
+  <main>
+    <div class="page-heading"><div><div class="eyebrow">YOUR WORKSPACE</div><h1>My account</h1><p>Storage, saved inputs, and calculation history.</p></div><button id="refresh-account" class="secondary-button" type="button">Refresh</button></div>
+    <p class="notice">Research preview. Do not use confidential data. Docking results are experimental and are not evidence of binding, efficacy, or safety.</p>
+    <p id="account-error" class="target-intro" role="alert"></p>
+    <div class="primary">
+      <article class="card analysis-card">
+        <div class="section-header"><div><h2>Storage</h2><p id="storage-usage" role="status">Loading storage usage…</p></div></div>
+        <p class="target-intro">Approximate logical size of your workspace database, docking files, and cached inputs. Shared identity data and other accounts are excluded. This is not a storage limit.</p>
+      </article>
+      <article class="card results-card">
+        <div class="section-header"><div><h2>Saved inputs and results</h2><p>Original upload filenames are not retained. Result downloads are generated from saved calculations.</p></div></div>
+        <p id="files-status" class="target-intro" role="status">Loading files…</p>
+        <div class="table-wrap"><table class="job-table"><thead><tr><th>ITEM</th><th>TYPE</th><th>ACTION</th></tr></thead><tbody id="account-files"></tbody></table></div>
+      </article>
+      <article class="card results-card">
+        <div class="section-header"><div><h2>Docking calculations</h2><p>All saved docking jobs across your projects.</p></div></div>
+        <p id="docking-history-status" class="target-intro" role="status">Loading docking jobs…</p>
+        <div class="table-wrap"><table class="job-table"><thead><tr><th>COMPOUND</th><th>PROJECT</th><th>STATUS</th><th>SCORE</th><th>CREATED (UTC)</th><th>ACTION</th></tr></thead><tbody id="account-docking"></tbody></table></div>
+      </article>
+      <article class="card results-card">
+        <div class="section-header"><div><h2>Compound comparisons</h2><p>Comparisons are saved from now on; earlier unsaved comparisons cannot be recovered.</p></div></div>
+        <p id="comparison-history-status" class="target-intro" role="status">Loading comparisons…</p>
+        <div class="table-wrap"><table class="job-table"><thead><tr><th>CREATED</th><th>TARGET</th><th>COMPOUNDS</th><th>ACTION</th></tr></thead><tbody id="account-comparisons"></tbody></table></div>
+      </article>
+      <article id="account-result" class="card results-card" hidden>
+        <div class="section-header"><div><h2>Calculation details</h2><p id="account-result-summary"></p></div><div><a id="account-result-workspace" class="secondary-button" href="/" hidden>Open in workspace</a> <button id="account-result-download" class="secondary-button" type="button">Export JSON</button></div></div>
+        <p id="account-result-status" class="target-intro" role="status"></p>
+        <div id="account-result-table" class="table-wrap"><table class="job-table"><thead><tr><th>COMPOUND</th><th>MOLECULAR WEIGHT</th><th>LOGP</th><th>TPSA</th><th>SIMILARITY TO FIRST</th></tr></thead><tbody id="account-result-rows"></tbody></table></div>
+      </article>
+    </div>
+    <footer>RESEARCH PREVIEW <span>·</span> RESULTS REQUIRE SCIENTIFIC REVIEW</footer>
+  </main>
+</body>
+</html>

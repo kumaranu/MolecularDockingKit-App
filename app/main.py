@@ -365,7 +365,7 @@ def analyze(request: AnalysisRequest) -> dict:
             )
         results.append(result)
 
-    return {
+    result = {
         "status": "completed",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "target": (
@@ -392,3 +392,6 @@ def analyze(request: AnalysisRequest) -> dict:
         ],
         "results": results,
     }
+    if auth.account_mode():
+        jobs.save_comparison(result)
+    return result

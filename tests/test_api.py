@@ -24,6 +24,14 @@ def test_example_analysis_returns_real_descriptors_and_similarity():
     assert "no docking performed" in result["target"]
 
 
+def test_local_comparison_does_not_create_account_history(monkeypatch, tmp_path):
+    monkeypatch.delenv("MDK_LOCAL_ACCOUNT", raising=False)
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    response = client.post("/api/analysis", json={"compounds": [{"name": "ethanol", "smiles": "CCO"}]})
+    assert response.status_code == 200
+    assert not (tmp_path / "jobs.sqlite3").exists()
+
+
 def test_optional_similarity_and_invalid_inputs():
     response = client.post(
         "/api/analysis",

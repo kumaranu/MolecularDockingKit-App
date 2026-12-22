@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sqlite3
+import stat
 import uuid
 from collections.abc import Generator
 from contextlib import closing, contextmanager
@@ -111,6 +112,12 @@ def connect() -> sqlite3.Connection:
             id TEXT PRIMARY KEY, name TEXT NOT NULL, receptor TEXT NOT NULL,
             receptor_format TEXT NOT NULL, ligand TEXT NOT NULL,
             ligand_format TEXT NOT NULL, preparation TEXT NOT NULL, chain TEXT
+        )"""
+    )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS comparisons (
+            id TEXT PRIMARY KEY, created_at TEXT NOT NULL, target TEXT NOT NULL,
+            compound_count INTEGER NOT NULL, result TEXT NOT NULL
         )"""
     )
     columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
@@ -219,6 +226,81 @@ def account_daily_job_quota() -> dict[str, int | str]:
     with closing(connect()) as db:
         used, resets_at = _daily_job_usage(db)
     return {"used": used, "limit": ACCOUNT_DAILY_JOB_LIMIT, "resets_at": resets_at}
+
+
+def save_comparison(result: dict) -> str:
+    comparison_id = uuid.uuid4().hex
+    with closing(connect()) as db, db:
+        db.execute(
+            "INSERT INTO comparisons VALUES (?, ?, ?, ?, ?)",
+            (comparison_id, result["created_at"], result["target"], len(result["results"]), json.dumps(result)),
+        )
+    return comparison_id
+
+
+def get_comparison(comparison_id: str) -> dict | None:
+    with closing(connect()) as db:
+        row = db.execute("SELECT result FROM comparisons WHERE id = ?", (comparison_id,)).fetchone()
+    return json.loads(row["result"]) if row is not None else None
+
+
+def account_storage_bytes() -> int:
+    root = data_dir()
+    paths = [root / name for name in (
+        "jobs.sqlite3", "jobs.sqlite3-wal", "jobs.sqlite3-shm", "jobs.sqlite3-journal",
+        "jobs", "batches", "target-inputs",
+    )]
+    total = 0
+    while paths:
+        path = paths.pop()
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(info.st_mode):
+            raise RuntimeError("Account storage cannot contain symbolic links.")
+        if stat.S_ISDIR(info.st_mode):
+            with os.scandir(path) as entries:
+                paths.extend(Path(entry.path) for entry in entries)
+        elif stat.S_ISREG(info.st_mode):
+            total += info.st_size
+        else:
+            raise RuntimeError("Account storage contains an unsupported file type.")
+    return total
+
+
+def account_dashboard() -> dict:
+    with closing(connect()) as db:
+        comparisons = [dict(row) for row in db.execute(
+            "SELECT id, created_at, target, compound_count FROM comparisons ORDER BY rowid DESC"
+        )]
+        projects = [dict(row) for row in db.execute(
+            "SELECT id, name FROM projects WHERE compounds IS NOT NULL AND compounds != '[]' ORDER BY rowid DESC"
+        )]
+        targets = [dict(row) for row in db.execute(
+            "SELECT id, name, receptor_format, ligand_format FROM custom_targets ORDER BY rowid DESC"
+        )]
+        rows = db.execute(
+            """SELECT jobs.id, jobs.name, jobs.status, jobs.created_at, jobs.result, jobs.error,
+                      jobs.project_id, projects.name AS project_name
+               FROM jobs LEFT JOIN projects ON jobs.project_id = projects.id ORDER BY jobs.rowid DESC"""
+        ).fetchall()
+    docking_jobs = []
+    for row in rows:
+        job = dict(row)
+        raw_result = job.pop("result")
+        result = json.loads(raw_result) if raw_result else None
+        job["score"] = result.get("score") if result is not None else None
+        job["has_pose"] = bool(result and result.get("pose_sdf"))
+        docking_jobs.append(job)
+    return {
+        "storage_bytes": account_storage_bytes(),
+        "docking_enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1",
+        "projects": projects,
+        "targets": targets,
+        "comparisons": comparisons,
+        "docking_jobs": docking_jobs,
+    }
 
 
 def create_jobs(
