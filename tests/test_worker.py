@@ -250,6 +250,23 @@ def test_redocking_rmsd_uses_receptor_frame_and_only_matches_reference():
     assert worker.redocking_rmsd(Chem.MolFromSmiles("CCN"), reference) is None
 
 
+def test_redocking_pilot_summary_counts_failures_and_rmsd(monkeypatch):
+    from scripts.run_3sxr_redocking_pilot import summarize
+
+    runs = [
+        {"status": "completed", "result": {"redocking": {"heavy_atom_rmsd_angstrom": 1.25}}},
+        {"status": "completed", "result": {"redocking": {"heavy_atom_rmsd_angstrom": 1.75}}},
+        {"status": "failed", "error": "tool unavailable"},
+    ]
+    assert summarize(runs) == {
+        "run_count": 3,
+        "completed_count": 2,
+        "failed_count": 1,
+        "redocking_rmsd_count": 2,
+        "mean_heavy_atom_rmsd_angstrom": pytest.approx(1.5),
+    }
+
+
 def test_batch_reference_preserves_the_selected_target(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
     files = ("receptor.mol2", "reference.sd", "system.prm", "source-receptor.pdb", "source-ligand.mol2")
