@@ -1,0 +1,150 @@
+{
+  "protocol": {
+    "target": "BMX kinase",
+    "pdb": "3SXR",
+    "chain": "A",
+    "experimental_ligand": "dasatinib",
+    "ligand_residue": "1N1",
+    "smiles": "Cc1nc(Nc2ncc(C(=O)Nc3c(C)cccc3Cl)s2)cc(N2CCN(CCO)CC2)n1",
+    "conformer_seed": 42,
+    "docking_runs_per_job": 1,
+    "rmsd_method": "symmetry-aware RDKit heavy-atom CalcRMS in the receptor coordinate frame; no alignment",
+    "cavity_definition": "Experimental 1N1 ligand; not blind"
+  },
+  "generated_at": "2026-12-22T23:52:59.705566+00:00",
+  "summary": {
+    "run_count": 3,
+    "completed_count": 3,
+    "failed_count": 0,
+    "redocking_rmsd_count": 3,
+    "mean_heavy_atom_rmsd_angstrom": 7.55874975973495
+  },
+  "runs": [
+    {
+      "status": "completed",
+      "run": 1,
+      "job_id": "580c700275ce4b6dac2ebd24ccc5332c",
+      "result": {
+        "name": "3SXR dasatinib redocking run 1",
+        "smiles": "Cc1nc(Nc2ncc(C(=O)Nc3c(C)cccc3Cl)s2)cc(N2CCN(CCO)CC2)n1",
+        "score": -20.615,
+        "pose_sdf": "3SXR dasatinib redocking run 1\n  rDOCK(R)          3D\nlibRbt.so/25.07/alpha\n 36 39  0  0  0  0  0  0  0  0999 V2000\n   10.8967   -2.8854   20.1086 C   0  0  0  0  0  0\n   10.0278   -3.1338   21.3010 C   0  0  0  0  0  0\n    9.9504   -4.3920   21.7588 N   0  0  0  0  0  0\n    9.2094   -4.6072   22.8536 C   0  0  0  0  0  0\n    9.0949   -5.8967   23.4219 N   0  0  0  0  0  0\n    8.9416   -6.1666   24.7409 C   0  0  0  0  0  0\n    9.5779   -5.4589   25.6515 N   0  0  0  0  0  0\n    9.2953   -5.9340   26.9168 C   0  0  0  0  0  0\n    8.4827   -7.0472   26.9767 C   0  0  0  0  0  0\n    7.9963   -7.8084   28.1156 C   0  0  0  0  0  0\n    7.0895   -8.6304   28.0286 O   0  0  0  0  0  0\n    8.6962   -7.5609   29.2880 N   0  0  0  0  0  0\n    8.1722   -7.0200   30.4925 C   0  0  0  0  0  0\n    8.2916   -5.6731   30.8870 C   0  0  0  0  0  0\n    9.0761   -4.6287   30.1399 C   0  0  0  0  0  0\n    7.6770   -5.2587   32.0877 C   0  0  0  0  0  0\n    7.0151   -6.1616   32.9185 C   0  0  0  0  0  0\n    6.9613   -7.5043   32.5694 C   0  0  0  0  0  0\n    7.5409   -7.9288   31.3730 C   0  0  0  0  0  0\n    7.4355   -9.6170   30.9840 Cl  0  0  0  0  0  0\n    8.0351   -7.4885   25.3822 S   0  0  0  0  0  0\n    8.5489   -3.5660   23.4817 C   0  0  0  0  0  0\n    8.6690   -2.2939   22.9485 C   0  0  0  0  0  0\n    7.9990   -1.2212   23.5733 N   0  0  0  0  0  0\n    8.6648   -0.7076   24.7926 C   0  0  0  0  0  0\n    9.5189    0.5370   24.4756 C   0  0  0  0  0  0\n    8.7167    1.6908   23.9847 N   0  0  0  0  0  0\n    9.5675    2.5802   23.1656 C   0  0  0  0  0  0\n   10.1373    1.8494   21.9394 C   0  0  0  0  0  0\n   10.8840    2.7623   21.1371 O   0  0  0  0  0  0\n    7.5059    1.2206   23.2679 C   0  0  0  0  0  0\n    7.6314   -0.1680   22.5967 C   0  0  0  0  0  0\n    9.4156   -2.0756   21.8564 N   0  0  0  0  0  0\n    9.7323   -6.5412   22.9709 H   0  0  0  0  0  0\n    9.5116   -8.1483   29.4278 H   0  0  0  0  0  0\n   11.6143    3.0617   21.7169 H   0  0  0  0  0  0\n  1  2  1  0  0  0\n  2  3  2  0  0  0\n  3  4  1  0  0  0\n  4  5  1  0  0  0\n  5  6  1  0  0  0\n  6  7  2  0  0  0\n  7  8  1  0  0  0\n  8  9  2  0  0  0\n  9 10  1  0  0  0\n 10 11  2  0  0  0\n 10 12  1  0  0  0\n 12 13  1  0  0  0\n 13 14  1  0  0  0\n 14 15  1  0  0  0\n 14 16  2  0  0  0\n 16 17  1  0  0  0\n 17 18  2  0  0  0\n 18 19  1  0  0  0\n 19 20  1  0  0  0\n  9 21  1  0  0  0\n  4 22  2  0  0  0\n 22 23  1  0  0  0\n 23 24  1  0  0  0\n 24 25  1  0  0  0\n 25 26  1  0  0  0\n 26 27  1  0  0  0\n 27 28  1  0  0  0\n 28 29  1  0  0  0\n 29 30  1  0  0  0\n 27 31  1  0  0  0\n 31 32  1  0  0  0\n 23 33  2  0  0  0\n 33  2  1  0  0  0\n 21  6  1  0  0  0\n 32 24  1  0  0  0\n 19 13  2  0  0  0\n  5 34  1  0  0  0\n 12 35  1  0  0  0\n 30 36  1  0  0  0\nM  END\n>  <CHROM.0>\n70.26218129,-59.74519956,-9.52084721,-165.67276390,178.05089489,179.35944278\n14.40826172,67.78811159\n\n>  <CHROM.1>\n147.77276056,-38.22949309,166.51782027,118.38821075,-99.50433872,78.27820353\n60.51176101,176.54968005,62.03710090,8.63868714,-4.23118818,25.97526678,-0.64511230\n-1.37999285,-3.02738110\n\n>  <Name>\n3SXR dasatinib redocking run 1\n\n>  <RI>\n1.33838e+09\n\n>  <Rbt.Current_Directory>\n/home/kumaranu/Documents/MolecularDockingKit-App/var/jobs/580c700275ce4b6dac2ebd24ccc5332c\n\n>  <Rbt.Executable>\nrbdock - v25.07-alpha\n\n>  <Rbt.Library>\nlibRbt.so (25.07, Buildalpha)\n\n>  <Rbt.Parameter_File>\n/home/kumaranu/Documents/MolecularDockingKit-App/.rdock-env/share/rDock/data/scripts/dock.prm\n\n>  <Rbt.Receptor>\nsystem.prm\n\n>  <SCORE>\n-20.615\n\n>  <SCORE.INTER>\n-13.7967\n\n>  <SCORE.INTER.CONST>\n1\n\n>  <SCORE.INTER.POLAR>\n-2.74854\n\n>  <SCORE.INTER.REPUL>\n0.0866877\n\n>  <SCORE.INTER.ROT>\n8\n\n>  <SCORE.INTER.VDW>\n-18.2851\n\n>  <SCORE.INTER.norm>\n-0.418081\n\n>  <SCORE.INTRA>\n-2.20995\n\n>  <SCORE.INTRA.DIHEDRAL>\n-3.60333\n\n>  <SCORE.INTRA.DIHEDRAL.0>\n6.86001\n\n>  <SCORE.INTRA.POLAR>\n0.384766\n\n>  <SCORE.INTRA.POLAR.0>\n-0.384766\n\n>  <SCORE.INTRA.REPUL>\n0\n\n>  <SCORE.INTRA.REPUL.0>\n0\n\n>  <SCORE.INTRA.VDW>\n-1.71649\n\n>  <SCORE.INTRA.VDW.0>\n0.98465\n\n>  <SCORE.INTRA.norm>\n-0.0669681\n\n>  <SCORE.RESTR>\n0\n\n>  <SCORE.RESTR.CAVITY>\n0\n\n>  <SCORE.RESTR.norm>\n0\n\n>  <SCORE.SYSTEM>\n-4.60836\n\n>  <SCORE.SYSTEM.CONST>\n0\n\n>  <SCORE.SYSTEM.DIHEDRAL>\n2.85179\n\n>  <SCORE.SYSTEM.POLAR>\n-0.889404\n\n>  <SCORE.SYSTEM.VDW>\n-3.01028\n\n>  <SCORE.SYSTEM.norm>\n-0.139647\n\n>  <SCORE.heavy>\n33\n\n>  <SCORE.norm>\n-0.624696\n\n$$$$\n",
+        "target": "3SXR chain A",
+        "target_id": "3sxr",
+        "reference_ligand": "1N1, chain A; used to define the cavity",
+        "settings": {
+          "docking_runs": 1,
+          "conformer_seed": 42,
+          "docking_seed": 1797983557,
+          "receptor_preparation": "PDBFixer hydrogens at pH 7.4",
+          "cavity_radius_angstrom": 6.0,
+          "protocol": "rDock dock.prm",
+          "receptor_protonation_pH": 7.4
+        },
+        "versions": {
+          "rdkit": "2026.09.3",
+          "rdock_executable": "rbdock - v25.07-alpha",
+          "rdock_library": "libRbt.so (25.07, Buildalpha)"
+        },
+        "input_sha256": {
+          "receptor_mol2": "2e82c9520b7d53b9351e010d5b018e7ba1df487896f99df17f595a526f3a8743",
+          "reference_ligand_sd": "eadedf2727ba335ea74c75402e1f5292db095777befe75ebc38fd49c44eead7e"
+        },
+        "limitations": [
+          "Experimental unvalidated setup; not evidence of binding, efficacy, or safety.",
+          "One stochastic docking run is not a validated screening protocol.",
+          "Receptor and ligand protonation and preparation require scientific review."
+        ],
+        "redocking": {
+          "heavy_atom_rmsd_angstrom": 10.96693837329436,
+          "method": "symmetry-aware RDKit CalcRMS in the receptor coordinate frame; no alignment",
+          "limitations": "The reference ligand also defined the cavity; this is not a blind test."
+        }
+      }
+    },
+    {
+      "status": "completed",
+      "run": 2,
+      "job_id": "b3003b0fca4a4466b7ff9388e34b9ace",
+      "result": {
+        "name": "3SXR dasatinib redocking run 2",
+        "smiles": "Cc1nc(Nc2ncc(C(=O)Nc3c(C)cccc3Cl)s2)cc(N2CCN(CCO)CC2)n1",
+        "score": -10.2904,
+        "pose_sdf": "3SXR dasatinib redocking run 2\n  rDOCK(R)          3D\nlibRbt.so/25.07/alpha\n 36 39  0  0  0  0  0  0  0  0999 V2000\n    6.6143   -8.7006   32.8677 C   0  0  0  0  0  0\n    7.8709   -8.3606   32.1303 C   0  0  0  0  0  0\n    7.9762   -7.1228   31.6252 N   0  0  0  0  0  0\n    9.1194   -6.8031   31.0049 C   0  0  0  0  0  0\n    9.3282   -5.5122   30.4676 N   0  0  0  0  0  0\n    9.2417   -5.1798   29.1568 C   0  0  0  0  0  0\n    9.9789   -5.7960   28.2558 N   0  0  0  0  0  0\n    9.7469   -5.2700   27.0003 C   0  0  0  0  0  0\n    8.8693   -4.2071   26.9432 C   0  0  0  0  0  0\n    8.4079   -3.4155   25.8147 C   0  0  0  0  0  0\n    8.8875   -3.5171   24.6899 O   0  0  0  0  0  0\n    7.3376   -2.5865   26.1193 N   0  0  0  0  0  0\n    7.3903   -1.3565   26.8282 C   0  0  0  0  0  0\n    6.5538   -1.0159   27.9091 C   0  0  0  0  0  0\n    5.4151   -1.8626   28.4102 C   0  0  0  0  0  0\n    6.7493    0.2223   28.5569 C   0  0  0  0  0  0\n    7.7025    1.1368   28.1115 C   0  0  0  0  0  0\n    8.4769    0.8353   26.9993 C   0  0  0  0  0  0\n    8.3159   -0.3951   26.3608 C   0  0  0  0  0  0\n    9.3169   -0.7212   24.9809 Cl  0  0  0  0  0  0\n    8.2940   -3.8826   28.5248 S   0  0  0  0  0  0\n   10.1480   -7.7218   30.8909 C   0  0  0  0  0  0\n    9.9658   -8.9837   31.4308 C   0  0  0  0  0  0\n   11.0021   -9.9344   31.3201 N   0  0  0  0  0  0\n   10.5597  -11.3426   31.4432 C   0  0  0  0  0  0\n   10.3659  -11.9863   30.0550 C   0  0  0  0  0  0\n   11.6243  -12.0671   29.2638 N   0  0  0  0  0  0\n   11.3066  -12.1109   27.8205 C   0  0  0  0  0  0\n   11.1199  -13.5534   27.3239 C   0  0  0  0  0  0\n   12.3300  -14.2867   27.5049 O   0  0  0  0  0  0\n   12.5428  -10.9595   29.6248 C   0  0  0  0  0  0\n   11.8566   -9.6708   30.1375 C   0  0  0  0  0  0\n    8.8244   -9.3032   32.0578 N   0  0  0  0  0  0\n   10.1083   -5.0586   30.9268 H   0  0  0  0  0  0\n    6.5536   -2.6524   25.4787 H   0  0  0  0  0  0\n   12.9848  -13.8279   26.9394 H   0  0  0  0  0  0\n  1  2  1  0  0  0\n  2  3  2  0  0  0\n  3  4  1  0  0  0\n  4  5  1  0  0  0\n  5  6  1  0  0  0\n  6  7  2  0  0  0\n  7  8  1  0  0  0\n  8  9  2  0  0  0\n  9 10  1  0  0  0\n 10 11  2  0  0  0\n 10 12  1  0  0  0\n 12 13  1  0  0  0\n 13 14  1  0  0  0\n 14 15  1  0  0  0\n 14 16  2  0  0  0\n 16 17  1  0  0  0\n 17 18  2  0  0  0\n 18 19  1  0  0  0\n 19 20  1  0  0  0\n  9 21  1  0  0  0\n  4 22  2  0  0  0\n 22 23  1  0  0  0\n 23 24  1  0  0  0\n 24 25  1  0  0  0\n 25 26  1  0  0  0\n 26 27  1  0  0  0\n 27 28  1  0  0  0\n 28 29  1  0  0  0\n 29 30  1  0  0  0\n 27 31  1  0  0  0\n 31 32  1  0  0  0\n 23 33  2  0  0  0\n 33  2  1  0  0  0\n 21  6  1  0  0  0\n 32 24  1  0  0  0\n 19 13  2  0  0  0\n  5 34  1  0  0  0\n 12 35  1  0  0  0\n 30 36  1  0  0  0\nM  END\n>  <CHROM.0>\n177.38515217,63.36315578,6.76009550,179.85585548,-177.65754588,-57.27214821\n11.96945308,62.86036063\n\n>  <CHROM.1>\n-102.41889252,-56.84608404,-8.30712150,76.86566475,-130.76359589,-157.86901824\n-89.66735926,-61.60000128,-62.52710554,9.19943458,-6.02965014,28.64838504\n1.04480204,-1.02575399,2.39039746\n\n>  <Name>\n3SXR dasatinib redocking run 2\n\n>  <RI>\n2.39401e+08\n\n>  <Rbt.Current_Directory>\n/home/kumaranu/Documents/MolecularDockingKit-App/var/jobs/b3003b0fca4a4466b7ff9388e34b9ace\n\n>  <Rbt.Executable>\nrbdock - v25.07-alpha\n\n>  <Rbt.Library>\nlibRbt.so (25.07, Buildalpha)\n\n>  <Rbt.Parameter_File>\n/home/kumaranu/Documents/MolecularDockingKit-App/.rdock-env/share/rDock/data/scripts/dock.prm\n\n>  <Rbt.Receptor>\nsystem.prm\n\n>  <SCORE>\n-10.2904\n\n>  <SCORE.INTER>\n-6.55689\n\n>  <SCORE.INTER.CONST>\n1\n\n>  <SCORE.INTER.POLAR>\n-0.988808\n\n>  <SCORE.INTER.REPUL>\n0.0286223\n\n>  <SCORE.INTER.ROT>\n8\n\n>  <SCORE.INTER.VDW>\n-16.7381\n\n>  <SCORE.INTER.norm>\n-0.198694\n\n>  <SCORE.INTRA>\n-1.12172\n\n>  <SCORE.INTRA.DIHEDRAL>\n-2.76211\n\n>  <SCORE.INTRA.DIHEDRAL.0>\n6.86001\n\n>  <SCORE.INTRA.POLAR>\n0.384766\n\n>  <SCORE.INTRA.POLAR.0>\n-0.384766\n\n>  <SCORE.INTRA.REPUL>\n0\n\n>  <SCORE.INTRA.REPUL.0>\n0\n\n>  <SCORE.INTRA.VDW>\n-1.04887\n\n>  <SCORE.INTRA.VDW.0>\n0.98465\n\n>  <SCORE.INTRA.norm>\n-0.0339916\n\n>  <SCORE.RESTR>\n0\n\n>  <SCORE.RESTR.CAVITY>\n0\n\n>  <SCORE.RESTR.norm>\n0\n\n>  <SCORE.SYSTEM>\n-2.61181\n\n>  <SCORE.SYSTEM.CONST>\n0\n\n>  <SCORE.SYSTEM.DIHEDRAL>\n0.743239\n\n>  <SCORE.SYSTEM.POLAR>\n-0.0962783\n\n>  <SCORE.SYSTEM.VDW>\n-2.65608\n\n>  <SCORE.SYSTEM.norm>\n-0.0791457\n\n>  <SCORE.heavy>\n33\n\n>  <SCORE.norm>\n-0.311831\n\n$$$$\n",
+        "target": "3SXR chain A",
+        "target_id": "3sxr",
+        "reference_ligand": "1N1, chain A; used to define the cavity",
+        "settings": {
+          "docking_runs": 1,
+          "conformer_seed": 42,
+          "docking_seed": 1797983567,
+          "receptor_preparation": "PDBFixer hydrogens at pH 7.4",
+          "cavity_radius_angstrom": 6.0,
+          "protocol": "rDock dock.prm",
+          "receptor_protonation_pH": 7.4
+        },
+        "versions": {
+          "rdkit": "2026.09.3",
+          "rdock_executable": "rbdock - v25.07-alpha",
+          "rdock_library": "libRbt.so (25.07, Buildalpha)"
+        },
+        "input_sha256": {
+          "receptor_mol2": "bd7cd34a059b0c065d7bf7edf509704935578d01b1cbdc2a10d0b967cd54e161",
+          "reference_ligand_sd": "eadedf2727ba335ea74c75402e1f5292db095777befe75ebc38fd49c44eead7e"
+        },
+        "limitations": [
+          "Experimental unvalidated setup; not evidence of binding, efficacy, or safety.",
+          "One stochastic docking run is not a validated screening protocol.",
+          "Receptor and ligand protonation and preparation require scientific review."
+        ],
+        "redocking": {
+          "heavy_atom_rmsd_angstrom": 5.755527312439966,
+          "method": "symmetry-aware RDKit CalcRMS in the receptor coordinate frame; no alignment",
+          "limitations": "The reference ligand also defined the cavity; this is not a blind test."
+        }
+      }
+    },
+    {
+      "status": "completed",
+      "run": 3,
+      "job_id": "478d0eb7af0742d8b2981845a43086d7",
+      "result": {
+        "name": "3SXR dasatinib redocking run 3",
+        "smiles": "Cc1nc(Nc2ncc(C(=O)Nc3c(C)cccc3Cl)s2)cc(N2CCN(CCO)CC2)n1",
+        "score": -14.4229,
+        "pose_sdf": "3SXR dasatinib redocking run 3\n  rDOCK(R)          3D\nlibRbt.so/25.07/alpha\n 36 39  0  0  0  0  0  0  0  0999 V2000\n    6.7326   -8.8604   25.3657 C   0  0  0  0  0  0\n    7.6094   -7.6509   25.4474 C   0  0  0  0  0  0\n    8.3321   -7.3362   24.3624 N   0  0  0  0  0  0\n    9.0820   -6.2279   24.4189 C   0  0  0  0  0  0\n    9.8533   -5.8049   23.3121 N   0  0  0  0  0  0\n    9.6696   -4.6576   22.6149 C   0  0  0  0  0  0\n    9.9659   -4.5937   21.3330 N   0  0  0  0  0  0\n    9.7289   -3.3238   20.8453 C   0  0  0  0  0  0\n    9.3017   -2.3919   21.7685 C   0  0  0  0  0  0\n    8.9729   -0.9843   21.6153 C   0  0  0  0  0  0\n    8.0072   -0.5930   20.9671 O   0  0  0  0  0  0\n    9.8156   -0.1376   22.3213 N   0  0  0  0  0  0\n    9.4283    0.9464   23.1538 C   0  0  0  0  0  0\n    8.9051    2.1689   22.6892 C   0  0  0  0  0  0\n    8.7707    2.5464   21.2387 C   0  0  0  0  0  0\n    8.5124    3.1429   23.6316 C   0  0  0  0  0  0\n    8.6911    2.9483   25.0004 C   0  0  0  0  0  0\n    9.2766    1.7751   25.4569 C   0  0  0  0  0  0\n    9.6479    0.7891   24.5418 C   0  0  0  0  0  0\n   10.3673   -0.6601   25.1701 Cl  0  0  0  0  0  0\n    9.1645   -3.1544   23.2974 S   0  0  0  0  0  0\n    9.1073   -5.4433   25.5585 C   0  0  0  0  0  0\n    8.3405   -5.8338   26.6431 C   0  0  0  0  0  0\n    8.3574   -5.0483   27.8148 N   0  0  0  0  0  0\n    9.6399   -4.3524   28.0694 C   0  0  0  0  0  0\n    9.5868   -2.8928   27.5737 C   0  0  0  0  0  0\n    8.5752   -2.0661   28.2875 N   0  0  0  0  0  0\n    8.1532   -0.9390   27.4288 C   0  0  0  0  0  0\n    7.5883    0.2255   28.2577 C   0  0  0  0  0  0\n    8.6025    0.7433   29.1168 O   0  0  0  0  0  0\n    7.4412   -2.9055   28.7461 C   0  0  0  0  0  0\n    7.1664   -4.1689   27.8962 C   0  0  0  0  0  0\n    7.5842   -6.9395   26.5859 N   0  0  0  0  0  0\n   10.0682   -6.5891   22.7088 H   0  0  0  0  0  0\n   10.7111   -0.5427   22.5729 H   0  0  0  0  0  0\n    9.2926    1.0816   28.5097 H   0  0  0  0  0  0\n  1  2  1  0  0  0\n  2  3  2  0  0  0\n  3  4  1  0  0  0\n  4  5  1  0  0  0\n  5  6  1  0  0  0\n  6  7  2  0  0  0\n  7  8  1  0  0  0\n  8  9  2  0  0  0\n  9 10  1  0  0  0\n 10 11  2  0  0  0\n 10 12  1  0  0  0\n 12 13  1  0  0  0\n 13 14  1  0  0  0\n 14 15  1  0  0  0\n 14 16  2  0  0  0\n 16 17  1  0  0  0\n 17 18  2  0  0  0\n 18 19  1  0  0  0\n 19 20  1  0  0  0\n  9 21  1  0  0  0\n  4 22  2  0  0  0\n 22 23  1  0  0  0\n 23 24  1  0  0  0\n 24 25  1  0  0  0\n 25 26  1  0  0  0\n 26 27  1  0  0  0\n 27 28  1  0  0  0\n 28 29  1  0  0  0\n 29 30  1  0  0  0\n 27 31  1  0  0  0\n 31 32  1  0  0  0\n 23 33  2  0  0  0\n 33  2  1  0  0  0\n 21  6  1  0  0  0\n 32 24  1  0  0  0\n 19 13  2  0  0  0\n  5 34  1  0  0  0\n 12 35  1  0  0  0\n 30 36  1  0  0  0\nM  END\n>  <CHROM.0>\n173.23854662,176.11154937,-167.02397145,62.76231511,60.70612654,-60.71187816\n-1.38025008,178.37938822\n\n>  <CHROM.1>\n115.62347134,-149.40000823,66.94042602,-132.86661707,-71.85689324,-31.26267501\n-156.85524900,62.70709075,62.72146810,8.85939505,-2.41656827,24.86627818\n-2.24960086,1.40779177,0.40655327\n\n>  <Name>\n3SXR dasatinib redocking run 3\n\n>  <RI>\n8.97289e+07\n\n>  <Rbt.Current_Directory>\n/home/kumaranu/Documents/MolecularDockingKit-App/var/jobs/478d0eb7af0742d8b2981845a43086d7\n\n>  <Rbt.Executable>\nrbdock - v25.07-alpha\n\n>  <Rbt.Library>\nlibRbt.so (25.07, Buildalpha)\n\n>  <Rbt.Parameter_File>\n/home/kumaranu/Documents/MolecularDockingKit-App/.rdock-env/share/rDock/data/scripts/dock.prm\n\n>  <Rbt.Receptor>\nsystem.prm\n\n>  <SCORE>\n-14.4229\n\n>  <SCORE.INTER>\n-12.5441\n\n>  <SCORE.INTER.CONST>\n1\n\n>  <SCORE.INTER.POLAR>\n-1.99309\n\n>  <SCORE.INTER.REPUL>\n0.176763\n\n>  <SCORE.INTER.ROT>\n8\n\n>  <SCORE.INTER.VDW>\n-20.0514\n\n>  <SCORE.INTER.norm>\n-0.380124\n\n>  <SCORE.INTRA>\n-0.597279\n\n>  <SCORE.INTRA.DIHEDRAL>\n5.78177\n\n>  <SCORE.INTRA.DIHEDRAL.0>\n6.86001\n\n>  <SCORE.INTRA.POLAR>\n0.384766\n\n>  <SCORE.INTRA.POLAR.0>\n-0.384766\n\n>  <SCORE.INTRA.REPUL>\n0\n\n>  <SCORE.INTRA.REPUL.0>\n0\n\n>  <SCORE.INTRA.VDW>\n-4.79637\n\n>  <SCORE.INTRA.VDW.0>\n0.98465\n\n>  <SCORE.INTRA.norm>\n-0.0180994\n\n>  <SCORE.RESTR>\n0\n\n>  <SCORE.RESTR.CAVITY>\n0\n\n>  <SCORE.RESTR.norm>\n0\n\n>  <SCORE.SYSTEM>\n-1.2815\n\n>  <SCORE.SYSTEM.CONST>\n0\n\n>  <SCORE.SYSTEM.DIHEDRAL>\n1.28462\n\n>  <SCORE.SYSTEM.VDW>\n-1.92381\n\n>  <SCORE.SYSTEM.norm>\n-0.0388332\n\n>  <SCORE.heavy>\n33\n\n>  <SCORE.norm>\n-0.437056\n\n$$$$\n",
+        "target": "3SXR chain A",
+        "target_id": "3sxr",
+        "reference_ligand": "1N1, chain A; used to define the cavity",
+        "settings": {
+          "docking_runs": 1,
+          "conformer_seed": 42,
+          "docking_seed": 1797983577,
+          "receptor_preparation": "PDBFixer hydrogens at pH 7.4",
+          "cavity_radius_angstrom": 6.0,
+          "protocol": "rDock dock.prm",
+          "receptor_protonation_pH": 7.4
+        },
+        "versions": {
+          "rdkit": "2026.09.3",
+          "rdock_executable": "rbdock - v25.07-alpha",
+          "rdock_library": "libRbt.so (25.07, Buildalpha)"
+        },
+        "input_sha256": {
+          "receptor_mol2": "4ceed688e710b6a9e85c38947cbc972b06b0c897ed2e879814d8d4dc63766190",
+          "reference_ligand_sd": "eadedf2727ba335ea74c75402e1f5292db095777befe75ebc38fd49c44eead7e"
+        },
+        "limitations": [
+          "Experimental unvalidated setup; not evidence of binding, efficacy, or safety.",
+          "One stochastic docking run is not a validated screening protocol.",
+          "Receptor and ligand protonation and preparation require scientific review."
+        ],
+        "redocking": {
+          "heavy_atom_rmsd_angstrom": 5.953783593470525,
+          "method": "symmetry-aware RDKit CalcRMS in the receptor coordinate frame; no alignment",
+          "limitations": "The reference ligand also defined the cavity; this is not a blind test."
+        }
+      }
+    }
+  ]
+}
