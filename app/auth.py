@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import sqlite3
@@ -12,17 +13,19 @@ from pathlib import Path
 import httpx
 from authlib.integrations.starlette_client import OAuth, OAuthError
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.background import BackgroundTask
 
-from app import jobs
+from app import account_export, jobs
 
 ROOT = Path(__file__).resolve().parent.parent
 ORIGIN = "http://127.0.0.1:18764"
 ISSUER = "http://127.0.0.1:8081/realms/mdk-local"
 CLIENT_ID = "mdk-local"
+logger = logging.getLogger(__name__)
 
 
 def account_mode() -> bool:
@@ -156,6 +159,39 @@ def configure_account(app: FastAPI) -> None:
     def dashboard(response: Response) -> dict:
         response.headers["Cache-Control"] = "no-store"
         return jobs.account_dashboard()
+
+    @app.get("/api/account/export")
+    def account_export_archive() -> StreamingResponse:
+        try:
+            export = account_export.AccountExport()
+        except account_export.ExportInProgress as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return StreamingResponse(
+            export.stream(),
+            media_type="application/zip",
+            background=BackgroundTask(export.close),
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Disposition": 'attachment; filename="molecular-investigation-account.zip"',
+            },
+        )
+
+    @app.delete("/api/account/{kind}/{identifier}", status_code=204)
+    def delete_account_data(kind: str, identifier: str) -> Response:
+        if kind not in {"comparisons", "docking-jobs", "targets", "projects", "project-compounds"}:
+            raise HTTPException(404, "Account item not found.")
+        try:
+            deleted = jobs.delete_account_record(kind, identifier)
+        except jobs.AccountDataConflict as exc:
+            raise HTTPException(409, str(exc)) from exc
+        except (OSError, RuntimeError):
+            logger.exception("Could not delete account data")
+            raise HTTPException(
+                500, "Could not delete account data. Some job files may already have been deleted; try again or contact an administrator."
+            ) from None
+        if not deleted:
+            raise HTTPException(404, "Account item not found.")
+        return Response(status_code=204, headers={"Cache-Control": "no-store"})
 
     @app.get("/api/account/comparisons/{comparison_id}")
     def comparison(comparison_id: str, response: Response) -> dict:
