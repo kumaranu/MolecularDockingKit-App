@@ -141,6 +141,23 @@ in Keycloak.
    single-user mode.
 
 Comparison supports molecules with at most 150 atoms each.
+Additional molecular descriptors come from ChemDiscoveryML (using RDKit).
+
+Optional ADMET-AI predictions run locally with pretrained ADMET-AI models, not
+ChemDiscoveryML-trained weights. Install on Python 3.11 or 3.12 with
+`python -m pip install -e '.[admet]'`, then start the app with
+`MDK_ENABLE_ADMET=1`. This dependency is large. Run exactly **one** app server
+process/worker: the one-at-a-time inference lock is process-local, and each
+worker can load its own model. ADMET inference uses one CPU thread and accepts
+at most 10 compounds per calculation; concurrent requests receive a busy
+response. Normal comparisons remain available without this option.
+
+The API accepts `include_admet: true` in `/api/analysis`; `/api/admet` reports
+availability. Results and account exports include endpoint metadata and
+predictions. These are research estimates, not measured properties, clinical
+conclusions, or target-specific binding/activity predictions. Classification
+outputs are model scores; consult endpoint sources for definitions and
+applicability.
 
 ## Run local docking
 
