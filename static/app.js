@@ -213,6 +213,7 @@ function showResults(data) {
     cell(row, result.similarity_to_first === undefined ? "—" : result.similarity_to_first.toFixed(3));
     body.appendChild(row);
   }
+  showComparisonDetails(byId("comparison-details"), data);
   byId("results-section").hidden = false;
 }
 
@@ -223,11 +224,11 @@ async function runAnalysis() {
     button.disabled = true;
     byId("results-section").hidden = true;
     lastResult = null;
-    byId("run-status").textContent = "Calculating descriptors…";
+    byId("run-status").textContent = byId("include-admet").checked ? "Calculating descriptors and ADMET predictions…" : "Calculating descriptors…";
     const response = await fetch("/api/analysis", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ compounds, similarity: byId("similarity").checked, target_id: currentTargetId }),
+      body: JSON.stringify({ compounds, similarity: byId("similarity").checked, include_admet: byId("include-admet").checked, target_id: currentTargetId }),
     });
     const data = await response.json();
     if (!response.ok) {
@@ -712,6 +713,14 @@ byId("download-docking").addEventListener("click", () => {
   if (lastDockingResult) downloadJson(lastDockingResult, "experimental-docking.json");
 });
 initialize();
+requestJson("/api/admet").then((status) => {
+  byId("include-admet").disabled = !status.enabled;
+  byId("admet-availability").textContent = status.enabled
+    ? `ADMET-AI is available for up to ${status.max_compounds} compounds. One prediction runs at a time.`
+    : status.reason;
+}).catch((error) => {
+  byId("admet-availability").textContent = `Could not check ADMET availability: ${error.message}`;
+});
 fetch("/api/auth/session").then((response) => {
   if (response.ok) return response.json();
   if (response.status !== 404) throw new Error("Could not check the account session.");

@@ -6,7 +6,8 @@
   <meta name="referrer" content="same-origin">
   <title>My account | Molecular Investigation</title>
   <link rel="stylesheet" href="/static/style.css?v=account-2">
-  <script defer src="/static/account.js?v=5"></script>
+  <script defer src="/static/comparison-details.js?v=1"></script>
+  <script defer src="/static/account.js?v=admet-1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -41,6 +42,7 @@
         <div class="section-header"><div><h2>Calculation details</h2><p id="account-result-summary"></p></div><div><a id="account-result-workspace" class="secondary-button" href="/" hidden>Open in workspace</a> <button id="account-result-download" class="secondary-button" type="button">Export JSON</button></div></div>
         <p id="account-result-status" class="target-intro" role="status"></p>
         <div id="account-result-table" class="table-wrap"><table class="job-table"><thead><tr><th>COMPOUND</th><th>MOLECULAR WEIGHT</th><th>LOGP</th><th>TPSA</th><th>SIMILARITY TO FIRST</th></tr></thead><tbody id="account-result-rows"></tbody></table></div>
+        <div id="account-comparison-details"></div>
       </article>
     </div>
     <footer>RESEARCH PREVIEW <span>·</span> RESULTS REQUIRE SCIENTIFIC REVIEW</footer>

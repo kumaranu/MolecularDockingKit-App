@@ -368,6 +368,31 @@ def test_account_dashboard_saves_comparisons_and_isolates_history(account_client
     assert first.get(f"/api/account/comparisons/{other['comparisons'][0]['id']}").status_code == 404
 
 
+def test_account_saves_and_exports_admet_results(account_clients, monkeypatch):
+    first, second, _, _, _ = account_clients
+    from app import admet
+    from app import main
+
+    endpoint = {"id": "test", "name": "Test", "category": "Test", "task_type": "regression",
+                "units": "unit", "species": "human", "url": "https://example.org"}
+    monkeypatch.setattr(admet, "predict", lambda smiles: ([endpoint], [{"test": 0.5} for _ in smiles]))
+    original_version = main.version
+    monkeypatch.setattr(main, "version", lambda name: "test" if name == "admet-ai" else original_version(name))
+    response = first.post("/api/analysis", json={
+        "compounds": [{"name": "ethanol", "smiles": "CCO"}], "include_admet": True,
+    })
+    assert response.status_code == 200
+    comparison_id = first.get("/api/account/dashboard").json()["comparisons"][0]["id"]
+    saved = first.get(f"/api/account/comparisons/{comparison_id}").json()
+    assert saved == response.json()
+    assert saved["results"][0]["admet_predictions"] == {"test": 0.5}
+    assert second.get(f"/api/account/comparisons/{comparison_id}").status_code == 404
+    export = first.get("/api/account/export")
+    with zipfile.ZipFile(io.BytesIO(export.content)) as archive:
+        path = next(name for name in archive.namelist() if name.startswith("comparisons/"))
+        assert json.loads(archive.read(path))["result"] == saved
+
+
 def test_account_storage_excludes_shared_data_and_rejects_symlinks(monkeypatch, tmp_path):
     root = tmp_path / "account"
     monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
