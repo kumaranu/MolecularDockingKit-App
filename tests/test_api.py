@@ -1,12 +1,15 @@
 import json
+import math
 import sqlite3
 
+import pandas as pd
+import pytest
 from fastapi.testclient import TestClient
 from rdkit import Chem
 from rdkit.Chem import AllChem
 
 from app.main import app
-from app import jobs
+from app import admet, jobs
 
 client = TestClient(app)
 
@@ -21,7 +24,71 @@ def test_example_analysis_returns_real_descriptors_and_similarity():
     assert result["results"][0]["similarity_to_first"] == 1
     assert 480 < result["results"][0]["molecular_weight"] < 500
     assert result["results"][0]["structure_svg_base64"]
+    assert result["results"][0]["chemdiscovery_descriptors"]["heavy_atoms"] > 0
+    assert "admet" not in result
     assert "no docking performed" in result["target"]
+
+
+def test_admet_availability_limits_and_busy(monkeypatch):
+    compound = {"name": "ethanol", "smiles": "CCO"}
+    monkeypatch.delenv("MDK_ENABLE_ADMET", raising=False)
+    assert client.get("/api/admet").json()["enabled"] is False
+    assert client.post("/api/analysis", json={"compounds": [compound], "include_admet": True}).status_code == 503
+    assert client.post("/api/analysis", json={"compounds": [compound] * 11, "include_admet": True}).status_code == 422
+    monkeypatch.setattr(admet, "availability", lambda: {"enabled": True})
+    assert admet._lock.acquire(blocking=False)
+    try:
+        response = client.post("/api/analysis", json={"compounds": [compound], "include_admet": True})
+        assert response.status_code == 429
+        assert "busy" in response.json()["detail"].lower()
+    finally:
+        admet._lock.release()
+
+
+def test_admet_rejects_bad_model_output(monkeypatch, tmp_path):
+    metadata = tmp_path / "resources" / "data"
+    metadata.mkdir(parents=True)
+    (metadata / "admet.csv").write_text(
+        "id,name,category,task_type,units,species,url\nendpoint,Test,Test,regression,unit,human,https://example.org\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(admet, "availability", lambda: {"enabled": True})
+    monkeypatch.setattr(admet.resources, "files", lambda _: tmp_path)
+
+    class Model:
+        def __init__(self, frame):
+            self.frame = frame
+
+        def predict(self, smiles):
+            return self.frame
+
+    for frame in [
+        pd.DataFrame({"endpoint": [float("nan")]}, index=["CCO"]),
+        pd.DataFrame({"endpoint": [1.0]}, index=["CCC"]),
+        pd.DataFrame({"unknown": [1.0]}, index=["CCO"]),
+    ]:
+        monkeypatch.setattr(admet, "_model", Model(frame))
+        response = client.post("/api/analysis", json={
+            "compounds": [{"name": "ethanol", "smiles": "CCO"}], "include_admet": True,
+        })
+        assert response.status_code == 503
+        assert "failed" in response.json()["detail"].lower()
+    assert not admet._lock.locked()
+
+
+def test_real_admet_predictions_preserve_duplicate_order(monkeypatch):
+    pytest.importorskip("admet_ai")
+    monkeypatch.setenv("MDK_ENABLE_ADMET", "1")
+    compounds = [{"name": name, "smiles": "CCO"} for name in ("first", "second")]
+    response = client.post("/api/analysis", json={"compounds": compounds, "include_admet": True})
+    assert response.status_code == 200
+    result = response.json()
+    assert len(result["admet"]["endpoints"]) == 41
+    first, second = result["results"]
+    assert first["chemdiscovery_descriptors"]["molecular_formula"] == "C2H6O"
+    assert first["admet_predictions"] == pytest.approx(second["admet_predictions"], rel=1e-5, abs=1e-7)
+    assert set(first["admet_predictions"]) == {item["id"] for item in result["admet"]["endpoints"]}
+    assert all(math.isfinite(value) for value in first["admet_predictions"].values())
 
 
 def test_local_comparison_does_not_create_account_history(monkeypatch, tmp_path):

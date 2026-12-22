@@ -8,7 +8,8 @@
   <title>Molecular Investigation | Research demo</title>
   <link rel="stylesheet" href="/static/style.css?v=account-2">
   <script defer src="https://3dmol.csb.pitt.edu/build/3Dmol-min.js"></script>
-  <script defer src="/static/app.js?v=account-2"></script>
+  <script defer src="/static/comparison-details.js?v=1"></script>
+  <script defer src="/static/app.js?v=admet-1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -74,11 +75,14 @@
         <details class="disclosure">
           <summary>Compare molecular properties (optional)</summary>
           <p class="target-intro">Calculate descriptors and similarity without docking. Comparison supports molecules with up to 150 atoms.</p>
+          <label class="checkbox"><input type="checkbox" id="include-admet" disabled><span>Include experimental ADMET-AI predictions (up to 10 compounds)</span></label>
+          <p id="admet-availability" class="target-intro" role="status">Checking ADMET availability…</p>
           <div class="analysis-footer"><label class="checkbox"><input type="checkbox" id="similarity" checked><span>Calculate similarity to the first compound</span></label><button id="run" class="secondary-button" type="button">Run comparison</button></div>
           <div id="results-section" hidden>
             <div class="section-header comparison-header"><div><h2>Compound overview</h2><p>Calculated descriptors and similarity, not activity predictions.</p></div><button id="download" class="secondary-button" type="button">↓ &nbsp; Export JSON</button></div>
             <div class="table-wrap"><table><thead><tr><th>COMPOUND</th><th>MW <small>g/mol</small></th><th>LOGP</th><th>TPSA <small>Å²</small></th><th>HBD / HBA</th><th>RULE OF FIVE</th><th>SIMILARITY <small>TO FIRST</small></th></tr></thead><tbody id="results"></tbody></table></div>
             <div class="results-foot">Similarity: Morgan fingerprints (radius 2, 2048 bits), Tanimoto coefficient. Rule-of-five pass allows at most one violation.</div>
+            <div id="comparison-details"></div>
           </div>
         </details>
       </article>

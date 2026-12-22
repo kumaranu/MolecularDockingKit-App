@@ -85,6 +85,7 @@ function showComparison(result, id) {
   byId("account-result-workspace").hidden = true;
   byId("account-result-summary").textContent = `${result.target} · ${result.created_at}`;
   byId("account-result-status").textContent = "Descriptors and similarity are not docking scores or biological activity predictions.";
+  showComparisonDetails(byId("account-comparison-details"), result);
   const body = byId("account-result-rows");
   body.replaceChildren();
   for (const compound of result.results) {
@@ -104,6 +105,7 @@ function showDocking(job) {
   selectedFilename = `docking-${job.id}.json`;
   byId("account-result").hidden = false;
   byId("account-result-table").hidden = true;
+  byId("account-comparison-details").replaceChildren();
   const workspaceLink = byId("account-result-workspace");
   workspaceLink.hidden = !dockingEnabled || !/^[0-9a-f]{32}$/.test(job.id) || !job.project_id;
   if (!workspaceLink.hidden) {

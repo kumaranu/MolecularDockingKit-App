@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import io
+import logging
 import math
 import os
 from datetime import datetime, timezone
@@ -20,7 +21,8 @@ from rdkit import Chem, rdBase
 from rdkit.Chem import AllChem, DataStructs, Draw
 
 from MolecularDockingKit.drug_properties import calculate_drug_properties
-from app import auth, benchmark_cases, jobs, targets
+from qsar_models.descriptors import DescriptorCalculator
+from app import admet, auth, benchmark_cases, jobs, targets
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PUBLIC_TARGET_BYTES = 100_000_000
@@ -54,6 +56,7 @@ class Compound(BaseModel):
 class AnalysisRequest(BaseModel):
     compounds: Annotated[list[Compound], Field(min_length=1)]
     similarity: bool = True
+    include_admet: bool = False
     target_id: str = "3sxr"
 
 
@@ -107,6 +110,11 @@ def example() -> dict:
 @app.get("/api/docking")
 def docking_availability() -> dict:
     return {"enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1"}
+
+
+@app.get("/api/admet")
+def admet_availability() -> dict:
+    return admet.availability()
 
 
 @app.get("/api/benchmark-cases")
@@ -323,6 +331,8 @@ def docking_job_receptor(job_id: str) -> FileResponse:
 
 @app.post("/api/analysis")
 def analyze(request: AnalysisRequest) -> dict:
+    if request.include_admet and len(request.compounds) > admet.MAX_COMPOUNDS:
+        raise HTTPException(422, f"ADMET supports at most {admet.MAX_COMPOUNDS} compounds per calculation.")
     if request.target_id.startswith("custom-"):
         require_local_jobs()
     target = targets.get_target(request.target_id)
@@ -339,10 +349,24 @@ def analyze(request: AnalysisRequest) -> dict:
             raise HTTPException(422, f"Compound {index}: maximum 150 atoms.")
         molecules.append(mol)
 
+    descriptors = DescriptorCalculator.calculate_descriptors(molecules)
+    if len(descriptors) != len(molecules):
+        raise RuntimeError("ChemDiscoveryML returned an unexpected number of descriptors.")
+    admet_endpoints = None
+    predictions = None
+    if request.include_admet:
+        try:
+            admet_endpoints, predictions = admet.predict([compound.smiles.strip() for compound in request.compounds])
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logging.getLogger(__name__).exception("ADMET prediction failed")
+            raise HTTPException(503, "ADMET prediction failed. Please try again later.") from exc
+
     generator = AllChem.GetMorganGenerator(radius=2, fpSize=2048)
     reference = generator.GetFingerprint(molecules[0]) if request.similarity else None
     results = []
-    for compound, mol in zip(request.compounds, molecules):
+    for index, (compound, mol) in enumerate(zip(request.compounds, molecules)):
         props = calculate_drug_properties(compound.smiles.strip())
         drawing = Draw.MolDraw2DSVG(320, 200)
         drawing.DrawMolecule(mol)
@@ -361,7 +385,18 @@ def analyze(request: AnalysisRequest) -> dict:
             "lipinski_violations": props.lipinski_violations,
             "passes_lipinski": props.passes_lipinski,
             "structure_svg_base64": svg,
+            "chemdiscovery_descriptors": {
+                "molecular_formula": str(descriptors.iloc[index]["MolFormula"]),
+                "heavy_atoms": int(descriptors.iloc[index]["NumHeavyAtoms"]),
+                "ring_count": int(descriptors.iloc[index]["RingCount"]),
+                "aromatic_rings": int(descriptors.iloc[index]["AromaticRings"]),
+                "saturated_rings": int(descriptors.iloc[index]["NumSaturatedRings"]),
+                "fraction_csp3": float(descriptors.iloc[index]["FractionCsp3"]),
+                "bertz_complexity": float(descriptors.iloc[index]["BertzCT"]),
+            },
         }
+        if predictions is not None:
+            result["admet_predictions"] = predictions[index]
         if reference is not None:
             result["similarity_to_first"] = round(
                 DataStructs.TanimotoSimilarity(reference, generator.GetFingerprint(mol)), 3
@@ -386,15 +421,29 @@ def analyze(request: AnalysisRequest) -> dict:
             "rdkit": rdBase.rdkitVersion,
             "MolecularDockingKit": version("MolecularDockingKit"),
             "MolecularDockingKit_required_revision": "8d423b6647e3bd3a65bc7ba4f6bb4c59a7ea3c23",
+            "ChemDiscoveryML": version("ChemDiscoveryML"),
+            "ChemDiscoveryML_required_revision": "c5ebbefb54f120fad822e084eaca9e89ffad9c2d",
             "app": app.version,
         },
         "limitations": [
             "Descriptors and similarity are not docking scores or biological activity predictions.",
             "The experimental reference structure is not a docked pose for these compounds.",
-            "No QSAR model or docking calculation is run.",
+            "No docking calculation is run.",
         ],
         "results": results,
     }
+    if admet_endpoints is not None:
+        result["admet"] = {
+            "model": "ADMET-AI",
+            "version": version("admet-ai"),
+            "endpoints": admet_endpoints,
+        }
+        result["limitations"].append(
+            "ADMET-AI predictions are research estimates, not measured properties, clinical conclusions, "
+            "or target-specific binding predictions. Classification outputs are model scores."
+        )
+    else:
+        result["limitations"].append("No predictive ADMET model is run.")
     if auth.account_mode():
         jobs.save_comparison(result)
     return result
