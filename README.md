@@ -211,6 +211,48 @@ If the worker stops during a job, restart it and resubmit the failed job.
 - DUD-E decoys are generated candidates, not proven inactive compounds.
   Reference structures and examples do not establish that a compound binds.
 
+## Docking validation roadmap
+
+Start with a **3SXR redocking pilot**. The worker prepares its bundled receptor
+and reference ligand, generates a conformer, runs rDock once, and reports
+symmetry-aware heavy-atom RMSD in the receptor frame when the ligands match.
+It records some settings, versions, input hashes, warnings, and the docking seed
+when available. The reference ligand defines the cavity, so this is not blind.
+Eight DUD-E targets are listed, but all are **not tested**.
+
+Estimates are working days for one developer with the existing tools and a
+domain reviewer. They cover implementation and initial runs, not deployment or
+proof of validity. Preparation problems, failures, and expert review may add
+substantial time.
+
+| Step | Status and remaining work | Effort |
+| --- | --- | --- |
+| Select target | 3SXR and ligand bundled; document sources and protocol. | 0.5–1 day |
+| Prepare inputs | Preparation and partial provenance exist; review and record missing versions and inputs. | 1–2 days |
+| Assess redocking | One run and RMSD implemented; inspect and repeat runs, recording seeds, failures, and variability. | 1–3 days |
+| Pilot report | Individual results exist; summarize protocol, results, failures, and limitations. | 1–2 days |
+| Screening | Not done; review and run an active/decoy set, reporting enrichment and failures. | 3–6 days |
+| Expand and review | Not done; test suitable targets and independent structures where feasible, then obtain expert review. | 3–7 days |
+
+The pilot takes roughly **4–8 days**, with **6–13 more** for screening and
+expansion. Set success criteria beforehand and report failed jobs. Redocking,
+screening enrichment, and experimental binding are distinct evidence; decoys
+are not proven inactive and datasets may be biased. Carbonic anhydrase II is
+blocked pending zinc-specific preparation.
+
+Run the repeatable 3SXR pilot through the docking Conda environment:
+
+```bash
+export RBT_ROOT="$PWD/.rdock-env"
+conda run --no-capture-output --prefix "$PWD/.rdock-env" \
+  python scripts/run_3sxr_redocking_pilot.py --repeats 3 \
+  --output benchmarks/3sxr-redocking-pilot
+```
+
+The command records one JSON report and a Markdown summary under the requested
+output directory. Each run uses a fixed conformer seed, the 1N1 experimental
+ligand to define the cavity, one rDock pose, and heavy-atom symmetry-aware RMSD.
+
 ## Tests
 
 Run `pytest`. GitHub Actions tests Python 3.10–3.12.
