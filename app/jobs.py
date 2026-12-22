@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import sqlite3
 import stat
 import uuid
@@ -18,10 +19,15 @@ from app import benchmark_cases
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PROJECT_ID = "default"
 ACCOUNT_DAILY_JOB_LIMIT = 100
+ACCOUNT_STORAGE_TARGET_BYTES = 1_024_000_000
 _workspace: ContextVar[str | None] = ContextVar("account_workspace", default=None)
 
 
 class DailyJobLimitExceeded(Exception):
+    pass
+
+
+class AccountDataConflict(Exception):
     pass
 
 
@@ -93,6 +99,11 @@ def connect() -> sqlite3.Connection:
     data_dir().mkdir(mode=0o700, parents=True, exist_ok=True)
     db = sqlite3.connect(data_dir() / "jobs.sqlite3", timeout=30)
     db.row_factory = sqlite3.Row
+    if os.environ.get("MDK_LOCAL_ACCOUNT") == "1" and db.execute("PRAGMA auto_vacuum").fetchone()[0] != 1:
+        pages = db.execute("PRAGMA page_count").fetchone()[0]
+        db.execute("PRAGMA auto_vacuum = FULL")
+        if pages:
+            db.execute("VACUUM")
     db.execute("BEGIN IMMEDIATE")
     db.execute(
         """CREATE TABLE IF NOT EXISTS jobs (
@@ -120,6 +131,11 @@ def connect() -> sqlite3.Connection:
             compound_count INTEGER NOT NULL, result TEXT NOT NULL
         )"""
     )
+    if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_submissions'").fetchone():
+        db.execute("CREATE TABLE job_submissions (day TEXT PRIMARY KEY, count INTEGER NOT NULL)")
+        db.execute(
+            "INSERT INTO job_submissions SELECT date(created_at), COUNT(*) FROM jobs GROUP BY date(created_at)"
+        )
     columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
     if "project_id" not in columns:
         db.execute("ALTER TABLE jobs ADD COLUMN project_id TEXT")
@@ -178,6 +194,11 @@ def list_custom_targets() -> list[dict]:
 def create_project(name: str, target_id: str = "3sxr") -> dict:
     project_id = uuid.uuid4().hex
     with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if target_id.startswith("custom-") and not db.execute(
+            "SELECT 1 FROM custom_targets WHERE id = ?", (target_id,)
+        ).fetchone():
+            raise LookupError("Target not found.")
         db.execute(
             "INSERT INTO projects (id, name, compounds, target_id) VALUES (?, ?, ?, ?)",
             (project_id, name, "[]", target_id),
@@ -216,8 +237,8 @@ def save_compounds(project_id: str, compounds: list[dict]) -> bool:
 
 def _daily_job_usage(db: sqlite3.Connection) -> tuple[int, str]:
     row = db.execute(
-        """SELECT COUNT(*), strftime('%Y-%m-%dT00:00:00Z', 'now', '+1 day')
-           FROM jobs WHERE created_at >= date('now') AND created_at < date('now', '+1 day')"""
+        """SELECT COALESCE((SELECT count FROM job_submissions WHERE day = date('now')), 0),
+                  strftime('%Y-%m-%dT00:00:00Z', 'now', '+1 day')"""
     ).fetchone()
     return row[0], row[1]
 
@@ -236,6 +257,80 @@ def save_comparison(result: dict) -> str:
             (comparison_id, result["created_at"], result["target"], len(result["results"]), json.dumps(result)),
         )
     return comparison_id
+
+
+def _job_directory_for_deletion(parent: str, identifier: str) -> Path | None:
+    if not re.fullmatch(r"[0-9a-f]{32}", identifier):
+        raise RuntimeError("Invalid job or batch directory identifier.")
+    root = data_dir()
+    directory = root / parent
+    if directory.is_symlink():
+        raise RuntimeError("Account job directory cannot be a symbolic link.")
+    if directory.exists() and not directory.is_dir():
+        raise RuntimeError("Account job directory is not a directory.")
+    path = directory / identifier
+    if path.is_symlink():
+        raise RuntimeError("Account job files cannot be symbolic links.")
+    if not path.exists():
+        return None
+    if not path.is_dir():
+        raise RuntimeError("Account job files must be a directory.")
+    for current, directories, files in os.walk(path, followlinks=False):
+        for name in [*directories, *files]:
+            entry = Path(current) / name
+            info = entry.lstat()
+            if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                raise RuntimeError("Account job files contain a symbolic link or unsupported file type.")
+    if not shutil.rmtree.avoids_symlink_attacks:
+        raise RuntimeError("Safe job file deletion is unavailable on this platform.")
+    return path
+
+
+def delete_account_record(kind: str, identifier: str) -> bool:
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if kind == "comparisons":
+            return db.execute("DELETE FROM comparisons WHERE id = ?", (identifier,)).rowcount == 1
+        if kind == "docking-jobs":
+            job = db.execute("SELECT status, batch_id FROM jobs WHERE id = ?", (identifier,)).fetchone()
+            if job is None:
+                return False
+            if job["status"] not in {"completed", "failed"}:
+                raise AccountDataConflict("Queued or running jobs cannot be deleted.")
+            batch_id = job["batch_id"]
+            last_in_batch = batch_id and not db.execute(
+                "SELECT 1 FROM jobs WHERE batch_id = ? AND id != ?", (batch_id, identifier)
+            ).fetchone()
+            paths = [_job_directory_for_deletion("jobs", identifier)]
+            if last_in_batch:
+                paths.append(_job_directory_for_deletion("batches", batch_id))
+            for path in paths:
+                if path is not None:
+                    shutil.rmtree(path)
+            db.execute("DELETE FROM jobs WHERE id = ?", (identifier,))
+            return True
+        if kind == "targets":
+            if not db.execute("SELECT 1 FROM custom_targets WHERE id = ?", (identifier,)).fetchone():
+                return False
+            if db.execute("SELECT 1 FROM projects WHERE target_id = ?", (identifier,)).fetchone() or db.execute(
+                "SELECT 1 FROM jobs WHERE target_id = ?", (identifier,)
+            ).fetchone():
+                raise AccountDataConflict("Delete projects and jobs using this target first.")
+            db.execute("DELETE FROM custom_targets WHERE id = ?", (identifier,))
+            return True
+        if kind == "projects":
+            if not db.execute("SELECT 1 FROM projects WHERE id = ?", (identifier,)).fetchone():
+                return False
+            builtins = {DEFAULT_PROJECT_ID, *(f"benchmark-{case['id']}" for case in benchmark_cases.CASES)}
+            if identifier in builtins:
+                raise AccountDataConflict("Built-in projects cannot be deleted; clear their saved compounds instead.")
+            if db.execute("SELECT 1 FROM jobs WHERE project_id = ?", (identifier,)).fetchone():
+                raise AccountDataConflict("Delete the project's jobs first.")
+            db.execute("DELETE FROM projects WHERE id = ?", (identifier,))
+            return True
+        if kind == "project-compounds":
+            return db.execute("UPDATE projects SET compounds = '[]' WHERE id = ?", (identifier,)).rowcount == 1
+    raise ValueError("Invalid account data type.")
 
 
 def get_comparison(comparison_id: str) -> dict | None:
@@ -275,7 +370,8 @@ def account_dashboard() -> dict:
             "SELECT id, created_at, target, compound_count FROM comparisons ORDER BY rowid DESC"
         )]
         projects = [dict(row) for row in db.execute(
-            "SELECT id, name FROM projects WHERE compounds IS NOT NULL AND compounds != '[]' ORDER BY rowid DESC"
+            """SELECT id, name, compounds IS NOT NULL AND compounds != '[]' AS has_compounds
+               FROM projects ORDER BY rowid DESC"""
         )]
         targets = [dict(row) for row in db.execute(
             "SELECT id, name, receptor_format, ligand_format FROM custom_targets ORDER BY rowid DESC"
@@ -293,8 +389,11 @@ def account_dashboard() -> dict:
         job["score"] = result.get("score") if result is not None else None
         job["has_pose"] = bool(result and result.get("pose_sdf"))
         docking_jobs.append(job)
+    storage_bytes = account_storage_bytes()
     return {
-        "storage_bytes": account_storage_bytes(),
+        "storage_bytes": storage_bytes,
+        "storage_target_bytes": ACCOUNT_STORAGE_TARGET_BYTES,
+        "storage_target_remaining_bytes": max(0, ACCOUNT_STORAGE_TARGET_BYTES - storage_bytes),
         "docking_enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1",
         "projects": projects,
         "targets": targets,
@@ -328,6 +427,11 @@ def create_jobs(
             "INSERT INTO jobs (id, name, smiles, status, project_id, batch_id, target_id) VALUES (?, ?, ?, 'queued', ?, ?, ?)",
             [(job_id, compound["name"], compound["smiles"], project_id, batch_id, project["target_id"])
              for job_id, compound in zip(job_ids, compounds)],
+        )
+        db.execute(
+            """INSERT INTO job_submissions (day, count) VALUES (date('now'), ?)
+               ON CONFLICT(day) DO UPDATE SET count = count + excluded.count""",
+            (len(compounds),),
         )
     return batch_id, job_ids
 

@@ -229,7 +229,10 @@ def projects_create(request: ProjectRequest) -> dict:
         raise HTTPException(422, "A printable project name is required.")
     if targets.get_target(request.target_id) is None:
         raise HTTPException(422, "Select a known target.")
-    return jobs.create_project(name, request.target_id)
+    try:
+        return jobs.create_project(name, request.target_id)
+    except LookupError as exc:
+        raise HTTPException(422, "Select a known target.") from exc
 
 
 @app.get("/api/projects/{project_id}")
