@@ -191,7 +191,14 @@ def configure_account(app: FastAPI) -> None:
         return PlainTextResponse(target[kind], headers={"Cache-Control": "no-store"})
 
     @app.get("/auth/account")
-    async def account():
+    async def account(request: Request):
+        user = request.session.get("user")
+        if not user or not user.get("workspace") or user["expires"] <= time.time():
+            return RedirectResponse(origin, status_code=303)
+        return FileResponse(ROOT / "static" / "account.html", headers={"Cache-Control": "no-store"})
+
+    @app.get("/auth/profile")
+    async def profile():
         return RedirectResponse(f"{issuer}/account/", status_code=303)
 
     @app.post("/auth/logout")

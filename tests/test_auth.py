@@ -63,11 +63,16 @@ def test_account_api_requires_sign_in_and_checks_origin(monkeypatch, tmp_path):
     with TestClient(app, base_url=auth.ORIGIN, client=("127.0.0.1", 50000)) as first:
         assert first.get("/api/projects").status_code == 401
         assert first.get("/api/account/job-quota").status_code == 401
+        assert first.get("/api/account/dashboard").status_code == 401
+        assert first.get("/api/account/comparisons/missing").status_code == 401
+        assert first.get("/auth/account", follow_redirects=False).headers["location"] == auth.ORIGIN
         assert first.get("/auth/callback", follow_redirects=False).status_code == 303
         assert first.get("/api/projects").status_code == 200
-        account = first.get("/auth/account", follow_redirects=False)
-        assert account.status_code == 303
-        assert account.headers["location"] == f"{auth.ISSUER}/account/"
+        account = first.get("/auth/account")
+        assert account.status_code == 200
+        assert account.headers["cache-control"] == "no-store"
+        assert "Compound comparisons" in account.text
+        assert first.get("/auth/profile", follow_redirects=False).headers["location"] == f"{auth.ISSUER}/account/"
         assert first.post("/api/projects", headers={"Origin": "http://example.test"}).status_code == 403
         assert first.post("/auth/logout", follow_redirects=False).status_code == 303
         assert first.get("/api/projects").status_code == 401
@@ -116,7 +121,7 @@ def test_public_account_mode_requires_https_origin_and_secure_session(monkeypatc
         assert client.post("/api/example").status_code == 403
         assert client.post("/api/example", headers={"Origin": "https://evil.example"}).status_code == 403
         assert client.post("/api/example", headers={"Origin": "https://dock.example"}).status_code == 200
-        assert client.get("/auth/account", follow_redirects=False).headers["location"] == (
+        assert client.get("/auth/profile", follow_redirects=False).headers["location"] == (
             "https://dock.example/realms/mdk-local/account/"
         )
         assert client.post("/auth/logout", headers={"Origin": "null"}, follow_redirects=False).status_code == 403
@@ -309,6 +314,73 @@ def test_existing_workspace_and_api_data_are_isolated(account_clients):
     job_id = response.json()["id"]
     assert first.get(f"/api/docking/jobs/{job_id}").status_code == 200
     assert second.get(f"/api/docking/jobs/{job_id}").status_code == 404
+
+
+def test_account_dashboard_saves_comparisons_and_isolates_history(account_clients, monkeypatch):
+    first, second, project_id, target_id, _ = account_clients
+    payload = {"compounds": [{"name": "ethanol", "smiles": "CCO"}]}
+    response = first.post("/api/analysis", json=payload)
+    assert response.status_code == 200
+    assert first.post("/api/analysis", json={"compounds": [{"name": "bad", "smiles": "invalid"}]}).status_code == 422
+    assert second.post("/api/analysis", json={"compounds": [{"name": "propane", "smiles": "CCC"}]}).status_code == 200
+    job = first.post("/api/docking/jobs", json={"compound": payload["compounds"][0]}).json()
+    with jobs.account_workspace("owner"):
+        jobs.finish_job(job["id"], result={"score": -3.2, "pose_sdf": "pose"})
+        assert jobs.save_compounds(project_id, payload["compounds"])
+
+    dashboard = first.get("/api/account/dashboard")
+    assert dashboard.status_code == 200
+    assert dashboard.headers["cache-control"] == "no-store"
+    data = dashboard.json()
+    assert data["storage_bytes"] > 0
+    assert {target["id"] for target in data["targets"]} == {target_id}
+    assert project_id in {project["id"] for project in data["projects"]}
+    assert data["docking_jobs"][0]["id"] == job["id"]
+    assert data["docking_jobs"][0]["score"] == -3.2
+    assert data["docking_jobs"][0]["has_pose"] is True
+    assert len(data["comparisons"]) == 1
+    comparison_id = data["comparisons"][0]["id"]
+    saved = first.get(f"/api/account/comparisons/{comparison_id}")
+    assert saved.status_code == 200
+    assert saved.headers["cache-control"] == "no-store"
+    assert saved.json() == response.json()
+
+    monkeypatch.delenv("MDK_ENABLE_LOCAL_JOBS")
+    assert first.get("/api/account/dashboard").json()["docking_enabled"] is False
+    assert first.get(f"/api/account/docking-jobs/{job['id']}").json()["result"]["score"] == -3.2
+    assert first.get(f"/api/account/projects/{project_id}/compounds").json()["compounds"] == payload["compounds"]
+    assert first.get(f"/api/account/targets/{target_id}/receptor").text == "receptor"
+    assert second.get(f"/api/account/docking-jobs/{job['id']}").status_code == 404
+    assert second.get(f"/api/account/projects/{project_id}/compounds").status_code == 404
+    assert second.get(f"/api/account/targets/{target_id}/receptor").status_code == 404
+    assert first.get(f"/api/account/targets/{target_id}/invalid").status_code == 404
+
+    other = second.get("/api/account/dashboard").json()
+    assert other["docking_jobs"] == []
+    assert other["targets"] == []
+    assert comparison_id not in {item["id"] for item in other["comparisons"]}
+    assert second.get(f"/api/account/comparisons/{comparison_id}").status_code == 404
+    assert first.get(f"/api/account/comparisons/{other['comparisons'][0]['id']}").status_code == 404
+
+
+def test_account_storage_excludes_shared_data_and_rejects_symlinks(monkeypatch, tmp_path):
+    root = tmp_path / "account"
+    monkeypatch.setenv("MDK_LOCAL_ACCOUNT", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path / "legacy"))
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(root))
+    (root / "jobs" / "job").mkdir(parents=True)
+    (root / "jobs" / "job" / "pose.sd").write_bytes(b"123")
+    (root / "jobs.sqlite3").write_bytes(b"12")
+    (root / "account.sqlite3").write_bytes(b"x" * 100)
+    (root / "users" / ("a" * 64)).mkdir(parents=True)
+    (root / "users" / ("a" * 64) / "jobs.sqlite3").write_bytes(b"x" * 200)
+    with jobs.account_workspace("owner"):
+        assert jobs.account_storage_bytes() == 5
+        (root / "jobs" / "link").symlink_to(root / "users", target_is_directory=True)
+        with pytest.raises(RuntimeError, match="symbolic links"):
+            jobs.account_storage_bytes()
+    with jobs.account_workspace("a" * 64):
+        assert jobs.account_storage_bytes() == 200
 
 
 def test_concurrent_accounts_keep_request_workspaces_isolated(account_clients):
