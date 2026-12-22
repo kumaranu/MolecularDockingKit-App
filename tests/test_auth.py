@@ -62,6 +62,7 @@ def test_account_api_requires_sign_in_and_checks_origin(monkeypatch, tmp_path):
 
     with TestClient(app, base_url=auth.ORIGIN, client=("127.0.0.1", 50000)) as first:
         assert first.get("/api/projects").status_code == 401
+        assert first.get("/api/account/job-quota").status_code == 401
         assert first.get("/auth/callback", follow_redirects=False).status_code == 303
         assert first.get("/api/projects").status_code == 200
         account = first.get("/auth/account", follow_redirects=False)
@@ -339,6 +340,14 @@ def test_account_daily_limit_is_atomic_and_resets_per_utc_day(account_clients):
     url = "/api/projects/default/docking/jobs"
     response = first.post(url, json={"compounds": [compound] * 99})
     assert response.status_code == 202
+    usage = first.get("/api/account/job-quota")
+    assert usage.status_code == 200
+    assert usage.headers["cache-control"] == "no-store"
+    assert set(usage.json()) == {"used", "limit", "resets_at"}
+    assert usage.json()["used"] == 99
+    assert usage.json()["limit"] == 100
+    assert usage.json()["resets_at"].endswith("T00:00:00Z")
+    assert second.get("/api/account/job-quota").json()["used"] == 0
     first_job = response.json()["job_ids"][0]
     assert first.post(url, json={"compounds": [compound] * 2}).status_code == 429
     assert len(first.get("/api/projects/default/jobs").json()) == 99
@@ -351,6 +360,8 @@ def test_account_daily_limit_is_atomic_and_resets_per_utc_day(account_clients):
     assert second.post("/api/docking/jobs", json={"compound": compound}).status_code == 429
     with sqlite3.connect(tmp_path / "account" / "jobs.sqlite3") as db:
         db.execute("UPDATE jobs SET created_at = datetime('now', '-1 day') WHERE id = ?", (first_job,))
+    assert first.get("/api/account/job-quota").json()["used"] == 99
+    assert second.get("/api/account/job-quota").json()["used"] == 100
     assert first.post("/api/docking/jobs", json={"compound": compound}).status_code == 202
 
 

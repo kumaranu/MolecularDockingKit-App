@@ -11,7 +11,7 @@ from pathlib import Path
 
 import httpx
 from authlib.integrations.starlette_client import OAuth, OAuthError
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
@@ -146,6 +146,11 @@ def configure_account(app: FastAPI) -> None:
         if not user or not user.get("workspace") or user["expires"] <= time.time():
             return {"authenticated": False}
         return {"authenticated": True, "name": user["name"]}
+
+    @app.get("/api/account/job-quota")
+    def job_quota(response: Response) -> dict[str, int | str]:
+        response.headers["Cache-Control"] = "no-store"
+        return jobs.account_daily_job_quota()
 
     @app.get("/auth/account")
     async def account():
