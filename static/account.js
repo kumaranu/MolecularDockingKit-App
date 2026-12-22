@@ -73,16 +73,8 @@ function deleteAction(kind, id, label, message) {
   };
 }
 
-function formatBytes(bytes) {
-  if (bytes < 1000) return `${bytes} bytes`;
-  const units = ["KB", "MB"];
-  let value = bytes / 1000;
-  let unit = 0;
-  while (value >= 1000 && unit < units.length - 1) {
-    value /= 1000;
-    unit += 1;
-  }
-  return `${value.toFixed(2)} ${units[unit]} (${bytes.toLocaleString()} bytes)`;
+function formatMegabytes(bytes) {
+  return `${(bytes / 1000000).toFixed(1)} MB`;
 }
 
 function showComparison(result, id) {
@@ -134,7 +126,7 @@ async function refreshAccount() {
     selectedResult = null;
     byId("account-result").hidden = true;
     const overTarget = Math.max(0, data.storage_bytes - data.storage_target_bytes);
-    byId("storage-usage").textContent = `${formatBytes(data.storage_bytes)} used · ${formatBytes(data.storage_target_remaining_bytes)} estimated remaining to the ${formatBytes(data.storage_target_bytes)} target${overTarget ? ` · ${formatBytes(overTarget)} over target` : ""}`;
+    byId("storage-usage").textContent = `${formatMegabytes(data.storage_bytes)} used · ${formatMegabytes(data.storage_target_remaining_bytes)} estimated remaining to the ${formatMegabytes(data.storage_target_bytes)} target${overTarget ? ` · ${formatMegabytes(overTarget)} over target` : ""}`;
 
     const files = byId("account-files");
     const docking = byId("account-docking");
