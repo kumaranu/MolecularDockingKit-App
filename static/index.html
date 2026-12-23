@@ -95,7 +95,33 @@
       <article class="card results-card">
         <div class="section-header"><div><div class="overline">04 &nbsp; RESULTS</div><h2>Docking jobs</h2><p>Select a job to inspect its status, pose, and settings.</p></div><button id="refresh-jobs" class="secondary-button" type="button" disabled>Refresh</button></div>
         <div id="history-status" role="status">Select a project to view jobs.</div>
-        <div class="table-wrap"><table class="job-table"><thead><tr><th>COMPOUND</th><th>STATUS</th><th>SCORE</th><th>CREATED (UTC)</th><th></th></tr></thead><tbody id="job-history"></tbody></table></div>
+        <div class="batch-controls">
+          <label>Search <input id="job-search" type="search" placeholder="Compound or batch"></label>
+          <label>Status
+            <select id="job-status-filter">
+              <option value="all">All statuses</option>
+              <option value="queued">Queued</option>
+              <option value="running">Running</option>
+              <option value="completed">Completed</option>
+              <option value="failed">Failed</option>
+            </select>
+          </label>
+          <label>Sort
+            <select id="job-sort">
+              <option value="created-desc">Newest first</option>
+              <option value="created-asc">Oldest first</option>
+              <option value="name-asc">Compound A-Z</option>
+              <option value="score-asc">Lowest score</option>
+              <option value="score-desc">Highest score</option>
+              <option value="status">Status</option>
+            </select>
+          </label>
+          <div class="batch-export-actions">
+            <button id="export-batch-csv" class="secondary-button" type="button" disabled>Export CSV</button>
+            <button id="export-batch-json" class="secondary-button" type="button" disabled>Export JSON</button>
+          </div>
+        </div>
+        <div class="table-wrap"><table class="job-table"><thead><tr><th><button class="table-sort" data-sort="name" type="button">COMPOUND</button></th><th><button class="table-sort" data-sort="status" type="button">STATUS</button></th><th><button class="table-sort" data-sort="score" type="button">DOCKING SCORE</button></th><th>ADMET</th><th><button class="table-sort" data-sort="created" type="button">CREATED (UTC)</button></th><th>POSE</th><th></th></tr></thead><tbody id="job-history"></tbody></table></div>
         <div id="docking-status" role="status" aria-live="polite"></div>
         <div id="docking-result" hidden>
           <div class="notice"><strong>Experimental result.</strong> A docking score is not a measured affinity or evidence of activity. One run is not sufficient for a reliable ranking.</div>

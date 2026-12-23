@@ -9,6 +9,7 @@ let selectedJobId = null;
 let selectedJobState = null;
 let projectDirty = false;
 let historyLoading = null;
+let batchHistoryJobs = [];
 let workspaceEnabled = false;
 let currentTargetId = "3sxr";
 let targetCatalog = [];
@@ -516,6 +517,66 @@ async function showJob(jobId) {
   }
 }
 
+function filteredBatchJobs() {
+  const search = byId("job-search").value.trim().toLowerCase();
+  const status = byId("job-status-filter").value;
+  const sort = byId("job-sort").value;
+  let jobs = batchHistoryJobs.filter((job) => {
+    const matchesSearch = !search
+      || job.name.toLowerCase().includes(search)
+      || (job.batch_id || "").toLowerCase().includes(search)
+      || (job.smiles || "").toLowerCase().includes(search);
+    const matchesStatus = status === "all" || job.status === status;
+    return matchesSearch && matchesStatus;
+  });
+  jobs = [...jobs].sort((left, right) => {
+    if (sort === "created-asc") return String(left.created_at).localeCompare(String(right.created_at));
+    if (sort === "created-desc") return String(right.created_at).localeCompare(String(left.created_at));
+    if (sort === "name-asc") return left.name.localeCompare(right.name);
+    if (sort === "score-asc") return (left.score ?? Infinity) - (right.score ?? Infinity);
+    if (sort === "score-desc") return (right.score ?? -Infinity) - (left.score ?? -Infinity);
+    if (sort === "status") return left.status.localeCompare(right.status);
+    return 0;
+  });
+  return jobs;
+}
+
+function renderBatchHistory() {
+  const jobs = filteredBatchJobs();
+  const body = byId("job-history");
+  body.replaceChildren();
+  for (const job of jobs) {
+    const row = document.createElement("tr");
+    cell(row, job.name);
+    cell(row, job.status);
+    cell(row, job.score === null ? "—" : job.score.toFixed(3));
+    cell(row, "Not requested");
+    cell(row, job.created_at);
+    cell(row, job.has_pose ? "Available" : "—");
+    const action = document.createElement("button");
+    action.className = "text-button";
+    action.type = "button";
+    action.textContent = "View";
+    action.setAttribute("aria-label", `View job for ${job.name} (${job.status})`);
+    action.addEventListener("click", () => showJob(job.id));
+    const actionCell = document.createElement("td");
+    actionCell.appendChild(action);
+    row.appendChild(actionCell);
+    body.appendChild(row);
+  }
+  byId("history-status").textContent = jobs.length
+    ? `${jobs.length} of ${batchHistoryJobs.length} job(s) shown.`
+    : "No docking jobs match the filters.";
+  byId("export-batch-csv").disabled = jobs.length === 0;
+  byId("export-batch-json").disabled = jobs.length === 0;
+  return jobs;
+}
+
+function csvValue(value) {
+  const text = value === null || value === undefined ? "" : String(value);
+  return `"${text.replaceAll('"', '""')}"`;
+}
+
 async function refreshHistory() {
   if (!currentProjectId || historyLoading === currentProjectId) return;
   const projectId = currentProjectId;
@@ -523,26 +584,8 @@ async function refreshHistory() {
   try {
     const historyJobs = await requestJson(`/api/projects/${projectId}/jobs`);
     if (projectId !== currentProjectId) return;
-    const body = byId("job-history");
-    body.replaceChildren();
-    for (const job of historyJobs) {
-      const row = document.createElement("tr");
-      cell(row, job.name);
-      cell(row, job.status);
-      cell(row, job.score === null ? "—" : job.score.toFixed(3));
-      cell(row, job.created_at);
-      const action = document.createElement("button");
-      action.className = "text-button";
-      action.type = "button";
-      action.textContent = "View";
-      action.setAttribute("aria-label", `View job for ${job.name} (${job.status})`);
-      action.addEventListener("click", () => showJob(job.id));
-      const actionCell = document.createElement("td");
-      actionCell.appendChild(action);
-      row.appendChild(actionCell);
-      body.appendChild(row);
-    }
-    byId("history-status").textContent = historyJobs.length ? `${historyJobs.length} recent job(s).` : "No docking jobs in this project yet.";
+    batchHistoryJobs = historyJobs;
+    renderBatchHistory();
     const selected = historyJobs.find((job) => job.id === selectedJobId);
     if (selected && selected.status !== selectedJobState) await showJob(selected.id);
     else if (selectedJobId && !selected && selectedJobState === null) await showJob(selectedJobId);
@@ -711,6 +754,45 @@ window.addEventListener("beforeunload", (event) => {
 });
 byId("download-docking").addEventListener("click", () => {
   if (lastDockingResult) downloadJson(lastDockingResult, "experimental-docking.json");
+});
+for (const id of ["job-search", "job-status-filter", "job-sort"]) {
+  byId(id).addEventListener(id === "job-search" ? "input" : "change", renderBatchHistory);
+}
+for (const button of document.querySelectorAll(".table-sort")) {
+  button.addEventListener("click", () => {
+    const sort = button.dataset.sort;
+    const select = byId("job-sort");
+    if (sort === "name") select.value = "name-asc";
+    if (sort === "score") select.value = "score-asc";
+    if (sort === "created") select.value = "created-desc";
+    if (sort === "status") select.value = "status";
+    renderBatchHistory();
+  });
+}
+byId("export-batch-csv").addEventListener("click", () => {
+  const jobs = filteredBatchJobs();
+  const headers = ["name", "smiles", "status", "score", "created_at", "batch_id", "target_id", "has_pose", "admet_status"];
+  const rows = jobs.map((job) => headers
+    .map((header) => csvValue(header === "admet_status" ? "Not requested" : job[header]))
+    .join(","));
+  const csv = [headers.map(csvValue).join(","), ...rows].join("\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "docking-batch-results.csv";
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+byId("export-batch-json").addEventListener("click", () => {
+  const jobs = filteredBatchJobs().map((job) => ({
+    ...job,
+    admet_status: "Not requested",
+  }));
+  downloadJson({
+    research_only: true,
+    limitation: "Docking scores and optional ADMET predictions are not measured activity.",
+    jobs,
+  }, "docking-batch-results.json");
 });
 initialize();
 requestJson("/api/admet").then((status) => {
