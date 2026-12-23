@@ -413,6 +413,17 @@ def test_account_storage_excludes_shared_data_and_rejects_symlinks(monkeypatch, 
         assert jobs.account_storage_bytes() == 200
 
 
+def test_account_storage_limit_rejects_new_jobs(account_clients, monkeypatch):
+    first, _, _, _, _ = account_clients
+    monkeypatch.setenv("MDK_ACCOUNT_STORAGE_LIMIT_BYTES", "100")
+    monkeypatch.setattr(jobs, "account_storage_bytes", lambda: 100)
+    response = first.post("/api/projects/default/docking/jobs", json={
+        "compounds": [{"name": "ethanol", "smiles": "CCO"}],
+    })
+    assert response.status_code == 507
+    assert "storage limit" in response.json()["detail"]
+
+
 @pytest.mark.parametrize(("used", "remaining"), [
     (0, 1_024_000_000),
     (1_023_999_999, 1),

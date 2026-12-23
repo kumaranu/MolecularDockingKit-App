@@ -133,6 +133,20 @@ def test_benchmark_catalog_is_public_and_does_not_claim_results(monkeypatch):
     assert all(case["decoys_url"].endswith("/decoys_final.ism") for case in cases)
 
 
+def test_docking_status_reports_configured_resource_limits(monkeypatch):
+    monkeypatch.setenv("MDK_JOB_TIMEOUT_SECONDS", "1800")
+    monkeypatch.setenv("MDK_JOB_CPU_SECONDS", "900")
+    monkeypatch.setenv("MDK_JOB_MAX_RSS_MB", "2048")
+    monkeypatch.setenv("MDK_JOB_MAX_OUTPUT_MB", "50")
+    monkeypatch.setenv("MDK_ACCOUNT_STORAGE_LIMIT_BYTES", "102400")
+    data = client.get("/api/docking").json()
+    assert data["timeout_seconds"] == "1800"
+    assert data["cpu_seconds"] == "900"
+    assert data["address_space_mb"] == "2048"
+    assert data["output_mb"] == "50"
+    assert data["account_storage_limit_bytes"] == "102400"
+
+
 def test_local_docking_requires_opt_in_and_tracks_job(monkeypatch, tmp_path):
     monkeypatch.delenv("MDK_ENABLE_LOCAL_JOBS", raising=False)
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
