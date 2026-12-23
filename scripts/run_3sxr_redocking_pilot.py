@@ -4,8 +4,12 @@
 from __future__ import annotations
 
 import argparse
+from importlib.metadata import PackageNotFoundError, version
 import json
 import os
+import shutil
+import statistics
+import subprocess
 import sys
 import uuid
 from datetime import datetime, timezone
@@ -38,10 +42,42 @@ def summarize(runs: list[dict]) -> dict:
         "mean_heavy_atom_rmsd_angstrom": (
             sum(rmsds) / len(rmsds) if rmsds else None
         ),
+        "median_heavy_atom_rmsd_angstrom": (
+            statistics.median(rmsds) if rmsds else None
+        ),
+        "minimum_heavy_atom_rmsd_angstrom": min(rmsds) if rmsds else None,
+        "maximum_heavy_atom_rmsd_angstrom": max(rmsds) if rmsds else None,
+        "success_threshold_angstrom": 2.0,
+        "successful_redocking_count": sum(rmsd <= 2.0 for rmsd in rmsds),
+        "success_rate": sum(rmsd <= 2.0 for rmsd in rmsds) / len(rmsds) if rmsds else None,
     }
 
 
-def run_pilot(repeats: int) -> dict:
+def tool_version(command: list[str], match: str | None = None) -> str:
+    executable = shutil.which(command[0])
+    if not executable:
+        return "not available"
+    completed = subprocess.run(
+        command,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    output = (completed.stdout + "\n" + completed.stderr).strip()
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    if match:
+        return next((line for line in lines if match.lower() in line.lower()), "not recorded")
+    return next(iter(lines), "not recorded")
+
+
+def package_version(package: str) -> str:
+    try:
+        return version(package)
+    except PackageNotFoundError:
+        return "not recorded"
+
+
+def run_pilot(repeats: int, conformer_seed: int, docking_seed_start: int) -> dict:
     runs = []
     for index in range(repeats):
         job = {
@@ -49,6 +85,8 @@ def run_pilot(repeats: int) -> dict:
             "name": f"3SXR dasatinib redocking run {index + 1}",
             "smiles": DASATINIB_SMILES,
             "target_id": "3sxr",
+            "conformer_seed": conformer_seed,
+            "docking_seed": docking_seed_start + index,
         }
         try:
             result = worker.execute(job)
@@ -74,13 +112,25 @@ def run_pilot(repeats: int) -> dict:
             "experimental_ligand": "dasatinib",
             "ligand_residue": "1N1",
             "smiles": DASATINIB_SMILES,
-            "conformer_seed": 42,
+            "conformer_seed": conformer_seed,
+            "docking_seed_range": [
+                docking_seed_start,
+                docking_seed_start + repeats - 1,
+            ],
             "docking_runs_per_job": 1,
             "rmsd_method": (
                 "symmetry-aware RDKit heavy-atom CalcRMS in the receptor "
                 "coordinate frame; no alignment"
             ),
             "cavity_definition": "Experimental 1N1 ligand; not blind",
+            "success_threshold_heavy_atom_rmsd_angstrom": 2.0,
+            "environment": {
+                "rdkit": __import__("rdkit").rdBase.rdkitVersion,
+                "openmm": package_version("openmm"),
+                "pdbfixer": package_version("pdbfixer"),
+                "openbabel": tool_version(["obabel", "--version"]),
+                "rdock": tool_version(["rbdock", "--help"], "Executable:"),
+            },
         },
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "summary": summarize(runs),
@@ -97,6 +147,13 @@ def write_report(report: dict, output: Path) -> None:
     summary = report["summary"]
     mean = summary["mean_heavy_atom_rmsd_angstrom"]
     mean_text = f"{mean:.2f} Å" if mean is not None else "not available"
+    median = summary["median_heavy_atom_rmsd_angstrom"]
+    median_text = f"{median:.2f} Å" if median is not None else "not available"
+    success_text = (
+        f"{summary['successful_redocking_count']}/{summary['redocking_rmsd_count']}"
+        if summary["redocking_rmsd_count"]
+        else "not available"
+    )
     rmsd_lines = []
     for run in report["runs"]:
         if run["status"] == "completed" and "redocking" in run["result"]:
@@ -122,17 +179,23 @@ def write_report(report: dict, output: Path) -> None:
         "",
         "- Target: BMX kinase (RCSB 3SXR), chain A",
         "- Experimental ligand: dasatinib (1N1)",
-        "- Conformer seed: 42",
+        f"- Conformer seed: {report['protocol']['conformer_seed']}",
+        "- Docking seeds: "
+        f"{report['protocol']['docking_seed_range'][0]}-"
+        f"{report['protocol']['docking_seed_range'][1]}",
         "- One rDock pose per run",
         "- RMSD: symmetry-aware heavy-atom RDKit `CalcRMS` in the receptor "
         "frame, no alignment",
         "- The 1N1 ligand defined the cavity, so this was not blind",
+        "- Success threshold: heavy-atom RMSD <= 2.0 Å",
         "",
         "## Outcome",
         "",
         f"- Completed: {summary['completed_count']}/{summary['run_count']}",
         f"- RMSD available: {summary['redocking_rmsd_count']}",
         f"- Mean heavy-atom RMSD: {mean_text}",
+        f"- Median heavy-atom RMSD: {median_text}",
+        f"- Successes at <= 2.0 Å: {success_text}",
         "",
         "## Runs",
         "",
@@ -153,6 +216,8 @@ def write_report(report: dict, output: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--conformer-seed", type=int, default=42)
+    parser.add_argument("--docking-seed-start", type=int, default=1797983557)
     parser.add_argument(
         "--output",
         type=Path,
@@ -162,7 +227,11 @@ def main() -> int:
     if args.repeats < 1:
         parser.error("--repeats must be at least 1")
     os.environ.setdefault("OPENMM_CPU_THREADS", "1")
-    report = run_pilot(args.repeats)
+    report = run_pilot(
+        args.repeats,
+        args.conformer_seed,
+        args.docking_seed_start,
+    )
     write_report(report, args.output)
     print(json.dumps(report["summary"], sort_keys=True))
     return 0
