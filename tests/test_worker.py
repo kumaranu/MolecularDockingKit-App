@@ -250,6 +250,11 @@ def test_redocking_rmsd_uses_receptor_frame_and_only_matches_reference():
     assert worker.redocking_rmsd(Chem.MolFromSmiles("CCN"), reference) is None
 
 
+def test_rbdock_command_uses_explicit_docking_seed():
+    assert worker.rbdock_command(12345)[-2:] == ["-s", "12345"]
+    assert "-s" not in worker.rbdock_command(None)
+
+
 def test_redocking_pilot_summary_counts_failures_and_rmsd(monkeypatch):
     from scripts.run_3sxr_redocking_pilot import summarize
 
@@ -264,6 +269,12 @@ def test_redocking_pilot_summary_counts_failures_and_rmsd(monkeypatch):
         "failed_count": 1,
         "redocking_rmsd_count": 2,
         "mean_heavy_atom_rmsd_angstrom": pytest.approx(1.5),
+        "median_heavy_atom_rmsd_angstrom": pytest.approx(1.5),
+        "minimum_heavy_atom_rmsd_angstrom": pytest.approx(1.25),
+        "maximum_heavy_atom_rmsd_angstrom": pytest.approx(1.75),
+        "success_threshold_angstrom": 2.0,
+        "successful_redocking_count": 2,
+        "success_rate": 1.0,
     }
 
 

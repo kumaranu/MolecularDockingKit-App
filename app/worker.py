@@ -252,6 +252,16 @@ def redocking_rmsd(pose: Chem.Mol, reference: Chem.Mol) -> float | None:
     return float(rdMolAlign.CalcRMS(pose, reference))
 
 
+def rbdock_command(docking_seed: int | None) -> list[str]:
+    command = [
+        "rbdock", "-i", "input.sd", "-o", "pose", "-r", "system.prm",
+        "-p", "dock.prm", "-n", "1",
+    ]
+    if docking_seed is not None:
+        command.extend(["-s", str(docking_seed)])
+    return command
+
+
 def execute(job: dict) -> dict:
     workdir = jobs.data_dir() / "jobs" / job["id"]
     workdir.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -260,8 +270,14 @@ def execute(job: dict) -> dict:
     mol = Chem.MolFromSmiles(job["smiles"])
     if mol is None:
         raise ValueError("Invalid SMILES.")
+    conformer_seed = job.get("conformer_seed", 42)
+    docking_seed = job.get("docking_seed")
+    if not isinstance(conformer_seed, int):
+        raise ValueError("Conformer seed must be an integer.")
+    if docking_seed is not None and not isinstance(docking_seed, int):
+        raise ValueError("Docking seed must be an integer.")
     mol = Chem.AddHs(mol)
-    if AllChem.EmbedMolecule(mol, randomSeed=42) != 0:
+    if AllChem.EmbedMolecule(mol, randomSeed=conformer_seed) != 0:
         raise ValueError("Could not generate a 3D conformer for this compound.")
     if not AllChem.MMFFHasAllMoleculeParams(mol):
         raise ValueError("MMFF parameters are unavailable for this compound.")
@@ -275,10 +291,8 @@ def execute(job: dict) -> dict:
         writer.close()
 
     run_tool(["rbcavity", "-r", "system.prm", "-W"], workdir, "cavity.log")
-    run_tool(
-        ["rbdock", "-i", "input.sd", "-o", "pose", "-r", "system.prm", "-p", "dock.prm", "-n", "1"],
-        workdir, "docking.log",
-    )
+    docking_command = rbdock_command(docking_seed)
+    run_tool(docking_command, workdir, "docking.log")
     pose_path = workdir / "pose.sd"
     if not pose_path.is_file():
         raise RuntimeError("rDock did not produce a pose.")
@@ -316,7 +330,7 @@ def execute(job: dict) -> dict:
         else "DUD-E crystal ligand; used to define the cavity",
         "settings": {
             "docking_runs": 1,
-            "conformer_seed": 42,
+            "conformer_seed": conformer_seed,
             "docking_seed": int(seed.group(1)) if seed else "not recorded",
             "receptor_preparation": (
                 "PDBFixer hydrogens at pH 7.4"
