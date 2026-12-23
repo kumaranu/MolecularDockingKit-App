@@ -246,6 +246,7 @@ Run the repeatable 3SXR pilot through the docking Conda environment:
 export RBT_ROOT="$PWD/.rdock-env"
 conda run --no-capture-output --prefix "$PWD/.rdock-env" \
   python scripts/run_3sxr_redocking_pilot.py --repeats 3 \
+  --conformer-seed 42 --docking-seed-start 1797983557 \
   --output benchmarks/3sxr-redocking-pilot
 ```
 
