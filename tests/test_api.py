@@ -230,6 +230,16 @@ def test_batch_validation_is_atomic(monkeypatch, tmp_path):
     assert client.post("/api/projects/missing/docking/jobs", json={"compounds": [good]}).status_code == 404
 
 
+def test_local_deploy_health_check_accepts_account_required_api():
+    from pathlib import Path
+
+    deploy_script = Path(__file__).resolve().parents[1] / "scripts/deploy_to_oracle.sh"
+    text = deploy_script.read_text()
+    assert 'root_status=' in text
+    assert 'api_status=' in text
+    assert '[[ "$api_status" == "401" ]]' in text
+
+
 def test_batch_results_controls_are_present():
     html = client.get("/static/index.html").text
     assert 'id="job-search"' in html
