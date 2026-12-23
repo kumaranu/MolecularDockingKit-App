@@ -446,7 +446,7 @@ def create_job(name: str, smiles: str) -> str:
 def list_jobs(project_id: str) -> list[dict]:
     with closing(connect()) as db, db:
         rows = db.execute(
-            """SELECT id, name, status, created_at, result, error, batch_id
+            """SELECT id, name, smiles, status, created_at, result, error, batch_id, target_id
                FROM jobs WHERE project_id = ? ORDER BY rowid DESC""",
             (project_id,),
         ).fetchall()
@@ -456,6 +456,8 @@ def list_jobs(project_id: str) -> list[dict]:
         raw_result = job.pop("result")
         details = json.loads(raw_result) if raw_result else None
         job["score"] = details["score"] if details is not None else None
+        job["has_pose"] = bool(details is not None and details.get("pose_sdf"))
+        job["target_id"] = row["target_id"] if "target_id" in row.keys() else None
         result.append(job)
     return result
 

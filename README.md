@@ -245,6 +245,12 @@ may require manual preparation. Review all inputs and results.
 Jobs and files are stored in `var/` and are **not automatically deleted**.
 If the worker stops during a job, restart it and resubmit the failed job.
 
+The docking results table supports compound text search, status filtering,
+compound/status/score/date sorting, pose availability, and CSV/JSON export.
+Exports contain the visible batch rows and clearly mark ADMET as not requested
+unless a separate ADMET prediction was run. Docking scores and ADMET estimates
+remain research results, not measured binding or activity values.
+
 ## Targets and limitations
 
 - BMX kinase ([3SXR](https://www.rcsb.org/structure/3SXR)) is the default;

@@ -193,6 +193,9 @@ def test_projects_save_compounds_and_isolate_batch_history(monkeypatch, tmp_path
     history = client.get(f"/api/projects/{project_id}/jobs").json()
     assert {job["name"] for job in history} == {"ethanol", "propane"}
     assert all(job["batch_id"] == response.json()["batch_id"] for job in history)
+    assert all(job["smiles"] in {"CCO", "CCC"} for job in history)
+    assert all(job["target_id"] == "3sxr" for job in history)
+    assert all("has_pose" in job for job in history)
     assert client.get("/api/projects/default/jobs").json() == []
     job_id = response.json()["job_ids"][0]
     jobs.finish_job(job_id, result={"score": -12.3})
@@ -211,6 +214,17 @@ def test_batch_validation_is_atomic(monkeypatch, tmp_path):
     assert client.post(url, json={"compounds": [good] * 2}).status_code == 202
     assert len(client.get("/api/projects/default/jobs").json()) == 9
     assert client.post("/api/projects/missing/docking/jobs", json={"compounds": [good]}).status_code == 404
+
+
+def test_batch_results_controls_are_present():
+    html = client.get("/static/index.html").text
+    assert 'id="job-search"' in html
+    assert 'id="job-status-filter"' in html
+    assert 'id="job-sort"' in html
+    assert 'id="export-batch-csv"' in html
+    assert 'id="export-batch-json"' in html
+    assert "DOCKING SCORE" in html
+    assert ">ADMET<" in html
 
 
 def test_job_history_includes_large_batches(monkeypatch, tmp_path):
