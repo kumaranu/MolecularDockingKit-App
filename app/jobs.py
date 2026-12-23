@@ -31,6 +31,10 @@ class AccountDataConflict(Exception):
     pass
 
 
+class StorageLimitExceeded(Exception):
+    pass
+
+
 def account_data_dir() -> Path:
     path = Path(os.environ.get("MDK_ACCOUNT_DATA_DIR", str(ROOT / "var-account"))).resolve()
     legacy = Path(os.environ.get("MDK_DATA_DIR", str(ROOT / "var"))).resolve()
@@ -364,6 +368,26 @@ def account_storage_bytes() -> int:
     return total
 
 
+def account_storage_limit_bytes() -> int:
+    configured = os.environ.get("MDK_ACCOUNT_STORAGE_LIMIT_BYTES")
+    if configured is None:
+        return ACCOUNT_STORAGE_TARGET_BYTES
+    if not configured.isascii() or not configured.isdecimal() or int(configured) < 1:
+        raise RuntimeError("MDK_ACCOUNT_STORAGE_LIMIT_BYTES must be a positive integer.")
+    return int(configured)
+
+
+def enforce_account_storage_limit(additional_bytes: int = 0) -> None:
+    if os.environ.get("MDK_LOCAL_ACCOUNT") != "1":
+        return
+    used = account_storage_bytes()
+    limit = account_storage_limit_bytes()
+    if used + additional_bytes >= limit:
+        raise StorageLimitExceeded(
+            f"Account storage limit of {limit} bytes would be exceeded."
+        )
+
+
 def account_dashboard() -> dict:
     with closing(connect()) as db:
         comparisons = [dict(row) for row in db.execute(
@@ -407,6 +431,7 @@ def create_jobs(
 ) -> tuple[str, list[str]]:
     batch_id = uuid.uuid4().hex
     job_ids = [uuid.uuid4().hex for _ in compounds]
+    enforce_account_storage_limit()
     with closing(connect()) as db, db:
         db.execute("BEGIN IMMEDIATE")
         project = db.execute("SELECT target_id FROM projects WHERE id = ?", (project_id,)).fetchone()

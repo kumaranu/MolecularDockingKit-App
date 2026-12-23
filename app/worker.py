@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import resource
 from pathlib import Path
 
 from openmm.app import PDBFile
@@ -392,12 +393,37 @@ def execute(job: dict) -> dict:
     return result
 
 
+def positive_resource_limit(name: str) -> int | None:
+    value = os.environ.get(name)
+    if value is None:
+        return None
+    if not value.isascii() or not value.isdecimal() or int(value) < 1:
+        raise RuntimeError(f"{name} must be a positive integer.")
+    return int(value)
+
+
+def apply_job_resource_limits() -> None:
+    cpu_seconds = positive_resource_limit("MDK_JOB_CPU_SECONDS")
+    address_mb = positive_resource_limit("MDK_JOB_MAX_RSS_MB")
+    output_mb = positive_resource_limit("MDK_JOB_MAX_OUTPUT_MB")
+    if cpu_seconds is not None:
+        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
+    if address_mb is not None:
+        address_bytes = address_mb * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_AS, (address_bytes, address_bytes))
+    if output_mb is not None:
+        output_bytes = output_mb * 1024 * 1024
+        resource.setrlimit(resource.RLIMIT_FSIZE, (output_bytes, output_bytes))
+
+
 def execute_with_timeout(job: dict, workspace: str, timeout: float) -> dict:
+    started_at = time.monotonic()
     with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", dir=jobs.data_dir()) as result_file:
         process = subprocess.Popen(
             [sys.executable, "-m", "app.worker", "--execute-job", str(result_file.fileno())],
             stdin=subprocess.PIPE, text=True, pass_fds=(result_file.fileno(),),
             start_new_session=True,
+            preexec_fn=apply_job_resource_limits,
         )
         try:
             process.communicate(json.dumps({"job": job, "workspace": workspace}), timeout=timeout)
@@ -419,7 +445,15 @@ def execute_with_timeout(job: dict, workspace: str, timeout: float) -> dict:
             raise RuntimeError(response.get("error", f"Docking subprocess failed (exit {process.returncode})."))
         if not isinstance(response.get("result"), dict):
             raise RuntimeError("Docking subprocess returned an invalid result.")
-        return response["result"]
+        result = response["result"]
+        result["resource_usage"] = {
+            "elapsed_seconds": round(time.monotonic() - started_at, 3),
+            "timeout_seconds": timeout,
+            "cpu_seconds_limit": positive_resource_limit("MDK_JOB_CPU_SECONDS"),
+            "address_space_mb_limit": positive_resource_limit("MDK_JOB_MAX_RSS_MB"),
+            "output_mb_limit": positive_resource_limit("MDK_JOB_MAX_OUTPUT_MB"),
+        }
+        return result
 
 
 def main() -> None:
@@ -443,6 +477,14 @@ def main() -> None:
     if timeout_value is not None and (not timeout_value.isascii() or not timeout_value.isdecimal() or int(timeout_value) < 1):
         parser.error("MDK_JOB_TIMEOUT_SECONDS must be a positive integer.")
     job_timeout = int(timeout_value) if timeout_value is not None else None
+    for limit_name in ("MDK_JOB_CPU_SECONDS", "MDK_JOB_MAX_RSS_MB", "MDK_JOB_MAX_OUTPUT_MB"):
+        limit_value = os.environ.get(limit_name)
+        if limit_value is not None and (
+            not limit_value.isascii()
+            or not limit_value.isdecimal()
+            or int(limit_value) < 1
+        ):
+            parser.error(f"{limit_name} must be a positive integer.")
     for binary in ("obabel", "rbcavity", "rbdock"):
         if not shutil.which(binary):
             parser.error(f"{binary} not found on PATH; activate the docking environment.")
