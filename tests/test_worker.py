@@ -279,6 +279,47 @@ def test_redocking_rmsd_uses_receptor_frame_and_only_matches_reference():
     assert worker.redocking_rmsd(Chem.MolFromSmiles("CCN"), reference) is None
 
 
+def test_qsar_dataset_validation(tmp_path):
+    from app.qsar import validate_dataset
+
+    dataset = tmp_path / "qsar.csv"
+    dataset.write_text(
+        "smiles,label\n"
+        "CCO,0\n"
+        "CCC,1\n"
+        "not-smiles,1\n",
+        encoding="utf-8",
+    )
+    report = validate_dataset(dataset)
+    assert report["status"] == "needs_review"
+    assert report["parsed_count"] == 2
+    assert report["failure_count"] == 1
+    assert report["task_type"] == "classification"
+    assert report["duplicate_canonical_smiles_count"] == 0
+
+
+def test_qsar_random_and_scaffold_splits_are_disjoint():
+    from app.qsar_splits import random_split, scaffold_split
+
+    smiles = ["CCO", "CCC", "CCCO", "c1ccccc1", "c1ccccc1CC"]
+    random = random_split(smiles, 0.4, 42)
+    scaffold = scaffold_split(smiles, 0.4, 42)
+    for split in (random, scaffold):
+        assert set(split["train_indices"]).isdisjoint(split["test_indices"])
+        assert set(split["train_indices"]) | set(split["test_indices"]) == set(range(len(smiles)))
+
+
+def test_qsar_regression_and_classification_metrics():
+    from app.qsar_metrics import binary_classification_metrics, regression_metrics
+
+    regression = regression_metrics([1.0, 2.0, 3.0], [1.0, 2.0, 2.5])
+    assert regression["rmse"] == pytest.approx((0.25 / 3) ** 0.5)
+    classification = binary_classification_metrics([1, 0, 1, 0], [0.9, 0.1, 0.4, 0.8])
+    assert classification["accuracy"] == 0.5
+    assert classification["tp"] == 1
+    assert classification["tn"] == 1
+
+
 def test_rbdock_command_uses_explicit_docking_seed():
     assert worker.rbdock_command(12345)[-2:] == ["-s", "12345"]
     assert "-s" not in worker.rbdock_command(None)

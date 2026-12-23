@@ -1,0 +1,36 @@
+{
+  "row_count": 3,
+  "test_fraction": 0.34,
+  "seed": 42,
+  "random": {
+    "train_indices": [
+      2
+    ],
+    "test_indices": [
+      1,
+      0
+    ],
+    "train_count": 1,
+    "test_count": 2,
+    "seed": 42,
+    "method": "random"
+  },
+  "scaffold": {
+    "train_indices": [
+      2
+    ],
+    "test_indices": [
+      0,
+      1
+    ],
+    "train_count": 1,
+    "test_count": 2,
+    "seed": 42,
+    "method": "Murcko scaffold",
+    "scaffold_count": 2
+  },
+  "limitations": [
+    "Split plan does not establish independence or remove hidden target leakage.",
+    "Use predeclared splits and independent holdout data."
+  ]
+}

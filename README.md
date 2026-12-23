@@ -209,6 +209,25 @@ in Keycloak.
 Comparison supports molecules with at most 150 atoms each.
 Additional molecular descriptors come from ChemDiscoveryML (using RDKit).
 
+### Custom QSAR research data
+
+Custom QSAR training is not enabled until labeled data have been reviewed.
+Validate a CSV or TSV dataset and plan leakage-controlled splits:
+
+```bash
+python scripts/validate_qsar_dataset.py data/qsar.csv \
+  --smiles-column smiles --label-column label \
+  --output benchmarks/qsar-dataset-validation.json
+
+python scripts/plan_qsar_splits.py data/qsar.csv \
+  --smiles-column smiles --test-fraction 0.2 --seed 42 \
+  --output benchmarks/qsar-split-plan.json
+```
+
+Training is intentionally not automatic. Independent holdout data, label
+verification, scaffold leakage checks, calibration, uncertainty, and expert
+review are required before any model is treated as validated.
+
 Optional ADMET-AI predictions run locally with pretrained ADMET-AI models, not
 ChemDiscoveryML-trained weights. Install on Python 3.11 or 3.12 with
 `python -m pip install -e '.[admet]'`, then start the app with
