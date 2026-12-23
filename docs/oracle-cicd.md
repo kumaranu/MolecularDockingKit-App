@@ -26,7 +26,11 @@ ssh-keyscan -H 170.9.27.117
 ```
 
 Store the complete output as `ORACLE_KNOWN_HOSTS`. The private key should be
-created specifically for GitHub Actions and revoked if no longer needed.
+created specifically for GitHub Actions and revoked if no longer needed. Store
+the complete, unencrypted private key, including its `BEGIN` and `END` lines,
+as `ORACLE_SSH_KEY` (not the `.pub` file or a base64-encoded copy). If SSH
+configuration fails, replace the secret with the correct private key authorized
+for `ORACLE_USER` on the instance.
 
 Protect `oracle-production` as a GitHub Environment with required reviewers.
 Protect `main` with required status checks before merge.
