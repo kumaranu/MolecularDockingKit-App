@@ -1,0 +1,25 @@
+{
+  "threshold_angstrom": 2.0,
+  "pose_rmsd": {
+    "count": 3,
+    "mean": 4.0759357164438645,
+    "median": 4.289590534389881,
+    "minimum": 3.038282558428113,
+    "maximum": 4.899934056513599,
+    "p25": 3.038282558428113,
+    "p75": 4.899934056513599
+  },
+  "score_ranked_rmsd": {
+    "count": 3,
+    "mean": 4.0759357164438645,
+    "median": 4.289590534389881,
+    "minimum": 3.038282558428113,
+    "maximum": 4.899934056513599,
+    "p25": 3.038282558428113,
+    "p75": 4.899934056513599
+  },
+  "pose_success_count": 0,
+  "pose_success_rate": 0.0,
+  "score_ranked_success_count": 0,
+  "score_ranked_success_rate": 0.0
+}

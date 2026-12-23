@@ -13,6 +13,56 @@ confidential data.
 Requires Python 3.10–3.12, Git, and internet access.
 
 ```bash
+
+### Validation datasets and screening
+
+Build a provenance manifest for DUD-E targets:
+
+```bash
+python scripts/build_benchmark_manifest.py --target egfr \
+  --output benchmarks/dude-manifest/egfr
+```
+
+Audit a ligand SMILES/ISM file before docking:
+
+```bash
+python scripts/audit_ligands.py datasets/egfr-actives.ism \
+  --output benchmarks/egfr-ligand-audit
+```
+
+Analyze pose RMSD distributions from a pilot report:
+
+```bash
+python scripts/analyze_pose_ensemble.py \
+  benchmarks/3sxr-redocking-pilot/report.json --threshold 2.0 \
+  --output benchmarks/3sxr-redocking-pilot/pose-analysis.json
+```
+
+Calculate ROC-AUC, EF1%, EF5%, and rank-weighted BEDROC from JSON rankings:
+
+```bash
+python scripts/calculate_screening_metrics.py ranking.json \
+  --score-column score --label-column label \
+  --output benchmarks/screening-metrics.json
+```
+
+Run a bounded DUD-E active/decoy benchmark:
+
+```bash
+conda run --no-capture-output --prefix "$PWD/.rdock-env" \
+  python scripts/run_dude_screening.py --target egfr \
+  --active-limit 10 --decoy-limit 50 --docking-runs 3 \
+  --output benchmarks/dude-screening/egfr
+```
+
+Repeat bounded validation across targets:
+
+```bash
+conda run --no-capture-output --prefix "$PWD/.rdock-env" \
+  python scripts/run_cross_target_validation.py \
+  --targets egfr esr1 hivpr --active-limit 10 --decoy-limit 50 \
+  --docking-runs 3 --output benchmarks/cross-target-validation
+```bash
 python3.12 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e '.[test]'

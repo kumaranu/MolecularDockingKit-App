@@ -43,7 +43,13 @@ def list_targets(*, include_custom: bool = False) -> list[dict[str, str]]:
 def benchmark_input(target_id: str, filename: str) -> Path:
     if target_id == DEFAULT_TARGET or get_target(target_id) is None:
         raise ValueError("Unknown benchmark target.")
-    if filename not in {"receptor.pdb", "crystal_ligand.mol2", "actives_final.ism", "reference.sdf"}:
+    if filename not in {
+        "receptor.pdb",
+        "crystal_ligand.mol2",
+        "actives_final.ism",
+        "decoys_final.ism",
+        "reference.sdf",
+    }:
         raise ValueError("Unknown benchmark input.")
     if filename == "reference.sdf" and target_id != "aa2ar":
         raise ValueError("No replacement reference ligand is configured for this target.")

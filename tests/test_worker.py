@@ -255,6 +255,26 @@ def test_rbdock_command_uses_explicit_docking_seed():
     assert "-s" not in worker.rbdock_command(None)
 
 
+def test_screening_metrics_perfect_ranking():
+    from scripts.calculate_screening_metrics import calculate
+
+    report = calculate([1, 1, 0, 0], [-20.0, -15.0, -10.0, -5.0])
+    assert report["roc_auc"] == pytest.approx(1.0)
+    assert report["enrichment_factor_5pct"] == pytest.approx(2.0)
+    assert report["bedroc"] == pytest.approx(1.0)
+    assert report["active_count"] == 2
+    assert report["decoy_count"] == 2
+
+
+def test_ligand_audit_reports_invalid_duplicates_and_disconnected(monkeypatch, tmp_path):
+    from scripts.audit_ligands import audit_ligands
+
+    report = audit_ligands(["CCO molecule-a", "[invalid invalid", "CC.O water"])
+    assert report["parsed_count"] == 2
+    assert report["failed_count"] == 1
+    assert report["disconnected_count"] == 1
+
+
 def test_redocking_pilot_summary_counts_failures_and_rmsd(monkeypatch):
     from scripts.run_3sxr_redocking_pilot import summarize
 

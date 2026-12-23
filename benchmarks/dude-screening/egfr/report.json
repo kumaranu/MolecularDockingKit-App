@@ -1,0 +1,381 @@
+{
+  "generated_at": "2026-12-23T01:04:51.109369+00:00",
+  "target_id": "egfr",
+  "protocol": {
+    "active_limit": 10,
+    "decoy_limit": 50,
+    "docking_runs": 1,
+    "conformer_seed": 42
+  },
+  "ranking": [
+    {
+      "name": "CHEMBL63786",
+      "label": 1,
+      "score": -40.8235,
+      "job_id": "607e8ad54a1b483cbdc4f30de18936a8"
+    },
+    {
+      "name": "CHEMBL53711",
+      "label": 1,
+      "score": -43.5933,
+      "job_id": "c09bb29b76dc4834ab5e0d215ae9b559"
+    },
+    {
+      "name": "CHEMBL66031",
+      "label": 1,
+      "score": -45.0737,
+      "job_id": "a48af918fb6d47cd980485c7399986dc"
+    },
+    {
+      "name": "CHEMBL176582",
+      "label": 1,
+      "score": -40.8172,
+      "job_id": "dd66f787c4a149489afbb51bc099edcd"
+    },
+    {
+      "name": "CHEMBL180022",
+      "label": 1,
+      "score": -30.1904,
+      "job_id": "d5613fda8f4549bcbbc45510ee013260"
+    },
+    {
+      "name": "CHEMBL53428",
+      "label": 1,
+      "score": -29.6197,
+      "job_id": "0c119cf53bad46c5b81ebbc8017ca942"
+    },
+    {
+      "name": "CHEMBL55729",
+      "label": 1,
+      "score": -44.2177,
+      "job_id": "f84fa931d0f04f309c87af67ff961eff"
+    },
+    {
+      "name": "CHEMBL490496",
+      "label": 1,
+      "score": -34.6301,
+      "job_id": "99a3d1f20a7e4ab5be89e398b46a0859"
+    },
+    {
+      "name": "CHEMBL417478",
+      "label": 1,
+      "score": -49.4827,
+      "job_id": "2c16b8dc9e78497ea8b17963bf559d4a"
+    },
+    {
+      "name": "CHEMBL607707",
+      "label": 1,
+      "score": -36.2906,
+      "job_id": "58c65aa2670a404f91677938f7d3d8bc"
+    },
+    {
+      "name": "C04955856",
+      "label": 0,
+      "score": -20.7329,
+      "job_id": "243f3792e68049a1b3ffacd892ff64a9"
+    },
+    {
+      "name": "C06058179",
+      "label": 0,
+      "score": -44.1355,
+      "job_id": "829da181dec045d2af4d5116ec16008e"
+    },
+    {
+      "name": "C06058181",
+      "label": 0,
+      "score": -55.5872,
+      "job_id": "233ea844083348ff860bea730284254b"
+    },
+    {
+      "name": "C01364513",
+      "label": 0,
+      "score": -41.5064,
+      "job_id": "715ce6e5c95e41cda29c00557e9585bd"
+    },
+    {
+      "name": "C07884043",
+      "label": 0,
+      "score": -39.1991,
+      "job_id": "5c03f7afc93945f6a5276b6309a150e6"
+    },
+    {
+      "name": "C08277376",
+      "label": 0,
+      "score": -36.7553,
+      "job_id": "8cfbc1bcdf984df2a2c3372003723b06"
+    },
+    {
+      "name": "C11591727",
+      "label": 0,
+      "score": -45.3495,
+      "job_id": "f17f5b0c9fcd4f5f99c1b2329c80f9a2"
+    },
+    {
+      "name": "C12325049",
+      "label": 0,
+      "score": -39.5116,
+      "job_id": "44741e3371b14d5c9f85874db0c2b59e"
+    },
+    {
+      "name": "C13281321",
+      "label": 0,
+      "score": -37.3378,
+      "job_id": "dbfc4c44ae534452bf29d9cc6b69313f"
+    },
+    {
+      "name": "C13691153",
+      "label": 0,
+      "score": -38.4244,
+      "job_id": "24bb28c7d2f547b7bb5da16bf192b8f0"
+    },
+    {
+      "name": "C14151958",
+      "label": 0,
+      "score": -42.9909,
+      "job_id": "55c03051da0f4029be4f4b8557c80b91"
+    },
+    {
+      "name": "C16774869",
+      "label": 0,
+      "score": -45.5951,
+      "job_id": "71b5dd26f81b47a1bf7b3e9bf20470d6"
+    },
+    {
+      "name": "C20842037",
+      "label": 0,
+      "score": -35.4729,
+      "job_id": "7e005d4d082c4c6ca7a16876793a5795"
+    },
+    {
+      "name": "C20933388",
+      "label": 0,
+      "score": -40.2619,
+      "job_id": "495832d4c30b4eedb967f0c3d15127f3"
+    },
+    {
+      "name": "C21325218",
+      "label": 0,
+      "score": -33.3823,
+      "job_id": "1e43df2b72e54f86a4319a1720f2758d"
+    },
+    {
+      "name": "C06566752",
+      "label": 0,
+      "score": -34.7244,
+      "job_id": "f9d7057baf1a458b959caed7e1ab1f18"
+    },
+    {
+      "name": "C36531256",
+      "label": 0,
+      "score": -35.9945,
+      "job_id": "1aee35eee8044574a525b6ff90fac8d9"
+    },
+    {
+      "name": "C04574838",
+      "label": 0,
+      "score": -41.7262,
+      "job_id": "c5c763c5caf5484da267fc2517bd4788"
+    },
+    {
+      "name": "C39379849",
+      "label": 0,
+      "score": -42.2213,
+      "job_id": "32e10940e51f44db8e1750e37a967f02"
+    },
+    {
+      "name": "C39559387",
+      "label": 0,
+      "score": -41.7717,
+      "job_id": "bebabb0beed0416cb3a5818deb9afaf4"
+    },
+    {
+      "name": "C39584158",
+      "label": 0,
+      "score": -33.6732,
+      "job_id": "b5168b54979443c1bf39756ca7940fad"
+    },
+    {
+      "name": "C42944088",
+      "label": 0,
+      "score": -40.5151,
+      "job_id": "119ec91c649c4acebe68655876cca5dc"
+    },
+    {
+      "name": "C43673585",
+      "label": 0,
+      "score": -35.4543,
+      "job_id": "b9ac1607200a4888a21a5f23e9f72706"
+    },
+    {
+      "name": "C44442039",
+      "label": 0,
+      "score": -43.7545,
+      "job_id": "78de1af71ee347eabfe0954e1c221385"
+    },
+    {
+      "name": "C45440222",
+      "label": 0,
+      "score": -30.7623,
+      "job_id": "919919146e064781aeef22c40abafddd"
+    },
+    {
+      "name": "C45440226",
+      "label": 0,
+      "score": -33.5395,
+      "job_id": "342e21f0a30b42a58a7600487c73c0c5"
+    },
+    {
+      "name": "C47541419",
+      "label": 0,
+      "score": -27.1934,
+      "job_id": "5894317df30e4ff0898e11083cd90e19"
+    },
+    {
+      "name": "C47588792",
+      "label": 0,
+      "score": -37.357,
+      "job_id": "024226b1d50f49d18954a9a45e1aa85a"
+    },
+    {
+      "name": "C49545664",
+      "label": 0,
+      "score": -23.8817,
+      "job_id": "fa3fa85d6d904a939df90524d3c17086"
+    },
+    {
+      "name": "C05149615",
+      "label": 0,
+      "score": -51.5141,
+      "job_id": "aa668a01dcfa49e59e2fd46fe89f167f"
+    },
+    {
+      "name": "C05343437",
+      "label": 0,
+      "score": -36.4072,
+      "job_id": "cd65cfaecc6a4a3bbdf697b0ae960579"
+    },
+    {
+      "name": "C51186648",
+      "label": 0,
+      "score": -39.0595,
+      "job_id": "60c497da91484e6fa5ee131913a85cc9"
+    },
+    {
+      "name": "C04809695",
+      "label": 0,
+      "score": -40.0261,
+      "job_id": "f5370e3f449945289d6735a187a5e282"
+    },
+    {
+      "name": "C53405504",
+      "label": 0,
+      "score": -39.7262,
+      "job_id": "7c2cdb688fff4d9581420366d8fc3e2a"
+    },
+    {
+      "name": "C56327178",
+      "label": 0,
+      "score": -39.6181,
+      "job_id": "4d29c0655d924b139b84765587491304"
+    },
+    {
+      "name": "C21665453",
+      "label": 0,
+      "score": -32.3113,
+      "job_id": "126f851294b346a296033607ce020878"
+    },
+    {
+      "name": "C16790805",
+      "label": 0,
+      "score": -43.9358,
+      "job_id": "0c05c8b2b07b4c9c95fb76d3fe4a3900"
+    },
+    {
+      "name": "C65190087",
+      "label": 0,
+      "score": -43.4329,
+      "job_id": "fe88485d7b484395bca08b6688f30714"
+    },
+    {
+      "name": "C65202095",
+      "label": 0,
+      "score": -36.349,
+      "job_id": "6712ed499c0447cea8755dff728d9fac"
+    },
+    {
+      "name": "C51342302",
+      "label": 0,
+      "score": -39.5649,
+      "job_id": "1312c7c7a4db477aadf7f19aae671e46"
+    },
+    {
+      "name": "C66136053",
+      "label": 0,
+      "score": -36.6789,
+      "job_id": "e026338ad52d48f99f991564a0f86013"
+    },
+    {
+      "name": "C66343297",
+      "label": 0,
+      "score": -39.2427,
+      "job_id": "a5a5eecaf566408a9f578ff05d19d646"
+    },
+    {
+      "name": "C66347420",
+      "label": 0,
+      "score": -38.0248,
+      "job_id": "0a66ef0f281b43cbadd1b5c66382c02f"
+    },
+    {
+      "name": "C66361549",
+      "label": 0,
+      "score": -29.26,
+      "job_id": "8a987925b6a24d58bbbb1675f9a00b14"
+    },
+    {
+      "name": "C66398819",
+      "label": 0,
+      "score": -49.6921,
+      "job_id": "251651d284f2444c96109a8a14b4fa3b"
+    },
+    {
+      "name": "C66682834",
+      "label": 0,
+      "score": -40.9957,
+      "job_id": "86c3df3a555246aeb3be5d41f6543cf8"
+    },
+    {
+      "name": "C67407088",
+      "label": 0,
+      "score": -35.0597,
+      "job_id": "7d05523cfce54e9fa92540bae94d4ebd"
+    },
+    {
+      "name": "C67470818",
+      "label": 0,
+      "score": -35.9939,
+      "job_id": "ebf4c7f0b3b647b1bd99329890fb4c1e"
+    },
+    {
+      "name": "C67550303",
+      "label": 0,
+      "score": -37.6652,
+      "job_id": "25357f201e2a4300902442b20138eff4"
+    },
+    {
+      "name": "C67585070",
+      "label": 0,
+      "score": -43.3387,
+      "job_id": "8e80d29e73494a12afb737a89b1d2143"
+    }
+  ],
+  "failures": [],
+  "metrics": {
+    "roc_auc": 0.558,
+    "bedroc": 0.014207785938903886,
+    "enrichment_factor_1pct": 0.0,
+    "enrichment_factor_5pct": 0.0,
+    "active_count": 10,
+    "decoy_count": 50
+  }
+}
