@@ -1,0 +1,20 @@
+{
+  "status": "ready",
+  "sha256": "328f5411409c0569d88b5c27ec9e93b444ecb95a212e842c1acc975fa2d97215",
+  "row_count": 3,
+  "parsed_count": 3,
+  "failure_count": 0,
+  "unique_smiles_count": 3,
+  "duplicate_canonical_smiles_count": 0,
+  "task_type": "classification",
+  "label_counts": {
+    "0.0": 1,
+    "1.0": 2
+  },
+  "failures": [],
+  "limitations": [
+    "Dataset validation does not establish model quality or applicability.",
+    "Use independent, leakage-controlled splits and expert review.",
+    "QSAR predictions are research estimates, not measured activity."
+  ]
+}
