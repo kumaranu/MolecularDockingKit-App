@@ -11,13 +11,13 @@ health-checks `https://moldockingkit.duckdns.org`.
 
 Configure these GitHub repository variables:
 
-- `ORACLE_HOST`: the instance public IP or hostname;
-- `ORACLE_USER`: usually `ubuntu`.
+- `ORACLE_HOST`: `170.9.27.117`;
+- `ORACLE_USER`: `ubuntu`.
 
 Configure these GitHub repository secrets:
 
 - `ORACLE_SSH_KEY`: the private SSH key authorized on the instance;
-- `ORACLE_KNOWN_HOSTS`: output from `ssh-keyscan -H <host>`.
+- `ORACLE_KNOWN_HOSTS`: output from `ssh-keyscan -H 170.9.27.117`.
 
 Generate the known-hosts line on the deployment machine:
 
