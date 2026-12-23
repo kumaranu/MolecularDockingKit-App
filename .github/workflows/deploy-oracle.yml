@@ -63,7 +63,11 @@ jobs:
           chmod 600 ~/.ssh/oracle_key
           printf '%s' "$ORACLE_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
-          ssh-keygen -lf ~/.ssh/oracle_key
+          if ! grep -q '^-----BEGIN .*PRIVATE KEY-----$' ~/.ssh/oracle_key; then
+            echo "::error::ORACLE_SSH_KEY is not a private OpenSSH/RSA key"
+            exit 1
+          fi
+          ssh-keygen -y -f ~/.ssh/oracle_key >/tmp/oracle-public-key
 
       - name: Package release
         run: |
