@@ -40,15 +40,30 @@ jobs:
           ORACLE_SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
           ORACLE_KNOWN_HOSTS: ${{ secrets.ORACLE_KNOWN_HOSTS }}
           ORACLE_HOST: ${{ vars.ORACLE_HOST }}
+          ORACLE_USER: ${{ vars.ORACLE_USER }}
         run: |
-          test -n "$ORACLE_SSH_KEY"
-          test -n "$ORACLE_KNOWN_HOSTS"
-          test -n "$ORACLE_HOST"
+          if [[ -z "$ORACLE_SSH_KEY" ]]; then
+            echo "::error::Missing GitHub secret ORACLE_SSH_KEY"
+            exit 1
+          fi
+          if [[ -z "$ORACLE_KNOWN_HOSTS" ]]; then
+            echo "::error::Missing GitHub secret ORACLE_KNOWN_HOSTS"
+            exit 1
+          fi
+          if [[ -z "$ORACLE_HOST" ]]; then
+            echo "::error::Missing GitHub repository variable ORACLE_HOST"
+            exit 1
+          fi
+          if [[ -z "$ORACLE_USER" ]]; then
+            echo "::error::Missing GitHub repository variable ORACLE_USER"
+            exit 1
+          fi
           mkdir -p ~/.ssh
-          printf '%s\n' "$ORACLE_SSH_KEY" > ~/.ssh/oracle_key
+          printf '%s' "$ORACLE_SSH_KEY" > ~/.ssh/oracle_key
           chmod 600 ~/.ssh/oracle_key
-          printf '%s\n' "$ORACLE_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          printf '%s' "$ORACLE_KNOWN_HOSTS" > ~/.ssh/known_hosts
           chmod 600 ~/.ssh/known_hosts
+          ssh-keygen -lf ~/.ssh/oracle_key
 
       - name: Package release
         run: |
