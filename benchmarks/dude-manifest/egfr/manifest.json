@@ -1,0 +1,29 @@
+{
+  "benchmark": "DUD-E",
+  "targets": [
+    {
+      "target_id": "egfr",
+      "name": "EGFR",
+      "category": "Kinase",
+      "pdb": "2RGP",
+      "files": {
+        "receptor.pdb": {
+          "sha256": "be15260aa0149c4176eac98324dd60c8e2606e067a4f1206cef0c67eed3d8a06",
+          "download_url": "https://dude.docking.org/targets/egfr/receptor.pdb"
+        },
+        "crystal_ligand.mol2": {
+          "sha256": "6c19b751b69c57e476bdc4b996d2ddabc244232f7d609d742e99f9ca465cb249",
+          "download_url": "https://dude.docking.org/targets/egfr/crystal_ligand.mol2"
+        },
+        "actives_final.ism": {
+          "sha256": "defe4893b063a9061614e91110362e47cda751ef868f2ac7f29444a685b5ea65",
+          "download_url": "https://dude.docking.org/targets/egfr/actives_final.ism"
+        },
+        "decoys_final.ism": {
+          "sha256": "e6afc34b8912943afd68e46902e61dcc47acdd2f236dbf01fa22d6079d8d9100",
+          "download_url": "https://dude.docking.org/targets/egfr/decoys_final.ism"
+        }
+      }
+    }
+  ]
+}
