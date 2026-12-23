@@ -159,6 +159,21 @@ To limit each job to 30 minutes, set `MDK_JOB_TIMEOUT_SECONDS=1800` when
 starting the worker. A timed-out job is marked failed. This limit is not a
 security sandbox or a storage quota.
 
+Optional Linux worker limits can be configured with positive integer values:
+
+```bash
+MDK_JOB_TIMEOUT_SECONDS=1800
+MDK_JOB_CPU_SECONDS=900
+MDK_JOB_MAX_RSS_MB=2048
+MDK_JOB_MAX_OUTPUT_MB=50
+```
+
+These limits apply to the docking subprocess. `MDK_JOB_MAX_RSS_MB` sets an
+address-space limit rather than a physical-RSS guarantee; the worker must
+still run in a trusted, isolated environment for confidentiality. Accounts
+can set `MDK_ACCOUNT_STORAGE_LIMIT_BYTES` to an enforced byte limit. The
+default is the 1,024,000,000-byte dashboard target.
+
 Google, Microsoft, and GitHub sign-in can be configured as identity providers in
 Keycloak, but each requires its own provider setup and credentials. They are
 not preconfigured or tested here. Company accounts and organization isolation
@@ -172,8 +187,9 @@ resource limits, isolation, backups, and end-to-end testing are still required.
 In this staging mode, custom targets are limited to 100 MB (100,000,000 bytes)
 for the combined UTF-8 receptor and ligand contents. This application-level
 check happens after the request is received and is not a request-body or
-per-account storage limit. Per-account storage limits are not enforced, and
-the job timeout above is optional. Leave the setting unset for the localhost
+per-account storage limit. Per-account storage quotas default to the
+1,024,000,000-byte dashboard target and can be changed with
+`MDK_ACCOUNT_STORAGE_LIMIT_BYTES`; the job timeout above is optional. Leave the setting unset for the localhost
 setup above.
 
 For an identity service configured to verify email, set

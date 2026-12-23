@@ -109,7 +109,16 @@ def example() -> dict:
 
 @app.get("/api/docking")
 def docking_availability() -> dict:
-    return {"enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1"}
+    return {
+        "enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1",
+        "timeout_seconds": os.environ.get("MDK_JOB_TIMEOUT_SECONDS"),
+        "cpu_seconds": os.environ.get("MDK_JOB_CPU_SECONDS"),
+        "address_space_mb": os.environ.get("MDK_JOB_MAX_RSS_MB"),
+        "output_mb": os.environ.get("MDK_JOB_MAX_OUTPUT_MB"),
+        "account_storage_limit_bytes": os.environ.get(
+            "MDK_ACCOUNT_STORAGE_LIMIT_BYTES"
+        ),
+    }
 
 
 @app.get("/api/admet")
@@ -288,6 +297,8 @@ def submit_docking_batch(project_id: str, request: DockingBatch) -> dict:
         raise HTTPException(404, str(exc)) from exc
     except jobs.DailyJobLimitExceeded as exc:
         raise HTTPException(429, str(exc)) from exc
+    except jobs.StorageLimitExceeded as exc:
+        raise HTTPException(507, str(exc)) from exc
     return {"batch_id": batch_id, "job_ids": job_ids, "status": "queued"}
 
 
@@ -299,6 +310,8 @@ def submit_docking(request: DockingRequest) -> dict:
         job_id = jobs.create_job(compound["name"], compound["smiles"])
     except jobs.DailyJobLimitExceeded as exc:
         raise HTTPException(429, str(exc)) from exc
+    except jobs.StorageLimitExceeded as exc:
+        raise HTTPException(507, str(exc)) from exc
     return {"id": job_id, "status": "queued"}
 
 

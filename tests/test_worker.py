@@ -205,6 +205,35 @@ def test_worker_rejects_invalid_job_timeout(monkeypatch, worker_environment, val
         worker.main()
 
 
+@pytest.mark.parametrize("name", [
+    "MDK_JOB_CPU_SECONDS",
+    "MDK_JOB_MAX_RSS_MB",
+    "MDK_JOB_MAX_OUTPUT_MB",
+])
+@pytest.mark.parametrize("value", ["0", "-1", "invalid"])
+def test_worker_rejects_invalid_resource_limits(monkeypatch, worker_environment, name, value):
+    monkeypatch.setenv(name, value)
+    with pytest.raises(SystemExit):
+        worker.main()
+
+
+def test_apply_job_resource_limits_sets_configured_limits(monkeypatch):
+    monkeypatch.setenv("MDK_JOB_CPU_SECONDS", "900")
+    monkeypatch.setenv("MDK_JOB_MAX_RSS_MB", "2048")
+    monkeypatch.setenv("MDK_JOB_MAX_OUTPUT_MB", "50")
+    calls = []
+    monkeypatch.setattr(
+        worker.resource,
+        "setrlimit",
+        lambda resource_type, limits: calls.append((resource_type, limits)),
+    )
+    worker.apply_job_resource_limits()
+    assert worker.resource.RLIMIT_CPU in [call[0] for call in calls]
+    assert (worker.resource.RLIMIT_CPU, (900, 900)) in calls
+    assert (worker.resource.RLIMIT_AS, (2048 * 1024 * 1024, 2048 * 1024 * 1024)) in calls
+    assert (worker.resource.RLIMIT_FSIZE, (50 * 1024 * 1024, 50 * 1024 * 1024)) in calls
+
+
 def test_batch_reference_is_reused_and_incomplete_cache_is_rebuilt(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
     batch_id = "a" * 32
