@@ -112,6 +112,52 @@ def main() -> int:
     )
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    top = sorted(report["ranking"], key=lambda row: row["score"])[:10]
+    top_active_count = sum(row["label"] == 1 for row in top)
+    metrics = report["metrics"]
+    text = "\n".join([
+        "# EGFR DUD-E Bounded Screening Benchmark",
+        "",
+        "Experimental benchmark: these results do not establish clinical or "
+        "experimental binding validity.",
+        "",
+        "## Protocol",
+        "",
+        "- Target: EGFR (DUD-E)",
+        "- Active compounds: 10",
+        "- Decoy compounds: 50",
+        "- rDock poses per compound: 1",
+        "- Conformer seed: 42",
+        "- Lower rDock scores are ranked first",
+        "",
+        "## Outcome",
+        "",
+        f"- Successfully ranked: {len(report['ranking'])}/60",
+        f"- Failed compounds: {len(report['failures'])}",
+        f"- ROC-AUC: {metrics['roc_auc']:.3f}",
+        f"- EF1%: {metrics['enrichment_factor_1pct']:.3f}",
+        f"- EF5%: {metrics['enrichment_factor_5pct']:.3f}",
+        f"- BEDROC: {metrics['bedroc']:.3f}",
+        f"- Actives among top 10: {top_active_count}/10",
+        "",
+        "## Top 10",
+        "",
+        *[
+            f"- {row['name']}: score {row['score']:.4f}, "
+            f"{'active' if row['label'] == 1 else 'decoy'}"
+            for row in top
+        ],
+        "",
+        "## Limitations",
+        "",
+        "- The sample is small: 10 actives and 50 decoys.",
+        "- One pose per compound is not a statistically robust screening run.",
+        "- DUD-E decoys are generated candidates, not proven inactive compounds.",
+        "- Receptor and ligand preparation require expert scientific review.",
+        "- These metrics are retrospective and do not establish binding or clinical efficacy.",
+        "",
+    ])
+    (args.output / "report.md").write_text(text, encoding="utf-8")
     print(json.dumps(report["metrics"], sort_keys=True))
     return 0
 
