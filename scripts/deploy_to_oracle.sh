@@ -91,8 +91,13 @@ cd "$APP_DIR"
 sudo -n systemctl restart mdk-web.service mdk-worker.service
 
 for attempt in 1 2 3 4 5 6 7 8 9 10; do
-  if curl --fail --silent --show-error --max-time 10 \
-    "$PUBLIC_URL/api/docking" >/tmp/mdk-health.json; then
+  root_status=$(curl --silent --show-error --output /tmp/mdk-health.html \
+    --write-out '%{http_code}' --max-time 10 "$PUBLIC_URL/" || true)
+  api_status=$(curl --silent --show-error --output /tmp/mdk-health.json \
+    --write-out '%{http_code}' --max-time 10 "$PUBLIC_URL/api/docking" || true)
+  if [[ "$root_status" == "200" ]] && {
+    [[ "$api_status" == "200" ]] || [[ "$api_status" == "401" ]];
+  }; then
     printf '%s\n' "$RELEASE_NAME" >"$backup_root/current-release"
     rm -rf "$incoming_dir"
     rm -f "/tmp/$RELEASE_NAME.tgz"
