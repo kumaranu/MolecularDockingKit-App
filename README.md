@@ -354,6 +354,29 @@ Run `pytest`. GitHub Actions tests Python 3.10–3.12.
 Deployment is intentionally manual. GitHub Actions may run tests, but it does
 not require access to Oracle or install credentials into repository secrets.
 
+The simplest safe option is the local deployment script:
+
+```bash
+chmod 700 scripts/deploy_to_oracle.sh
+./scripts/deploy_to_oracle.sh
+```
+
+It uses `170.9.27.117`, `ubuntu`, and
+`~/Downloads/ssh-key-2026-12-21.key` by default. Override them if needed:
+
+```bash
+ORACLE_HOST=170.9.27.117 \
+ORACLE_USER=ubuntu \
+ORACLE_SSH_KEY="$HOME/Downloads/ssh-key-2026-12-21.key" \
+ORACLE_PUBLIC_URL=https://moldockingkit.duckdns.org \
+./scripts/deploy_to_oracle.sh
+```
+
+The script runs local tests, creates a server backup, preserves account and
+runtime data, restarts the web and worker services, and checks staging health.
+It rolls back source files and restarts services if the remote script exits
+because of an error.
+
 From a workstation that already has SSH access to the instance:
 
 ```bash
