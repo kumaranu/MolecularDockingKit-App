@@ -349,6 +349,36 @@ ligand to define the cavity, one rDock pose, and heavy-atom symmetry-aware RMSD.
 
 Run `pytest`. GitHub Actions tests Python 3.10–3.12.
 
+## Oracle staging deployment
+
+Deployment is intentionally manual. GitHub Actions may run tests, but it does
+not require access to Oracle or install credentials into repository secrets.
+
+From a workstation that already has SSH access to the instance:
+
+```bash
+git pull --ff-only origin main
+git archive --format=tgz HEAD > /tmp/molecular-docking-kit.tgz
+scp -i ~/Downloads/ssh-key-2026-12-21.key \
+  /tmp/molecular-docking-kit.tgz ubuntu@170.9.27.117:/tmp/
+ssh -i ~/Downloads/ssh-key-2026-12-21.key ubuntu@170.9.27.117
+```
+
+On the Oracle instance, preserve `var/`, `var-account/`, `.venv/`, and
+`.rdock-env/`, extract the release into the existing application directory,
+install the project into the existing virtualenv, then restart the web and
+worker services:
+
+```bash
+sudo systemctl restart mdk-web.service mdk-worker.service
+curl -fsS https://moldockingkit.duckdns.org/api/docking
+sudo systemctl status mdk-web.service mdk-worker.service --no-pager
+```
+
+Back up account data and test the staging domain before changing the running
+instance. This manual process can be repeated from WSL or another trusted
+machine with authorized SSH access.
+
 ## Production plans
 
 The current app is **not** a multi-user service and must not handle confidential
