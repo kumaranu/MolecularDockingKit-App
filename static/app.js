@@ -718,11 +718,16 @@ async function loadMdTrajectory(runId) {
     mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
     mdViewer.zoomTo();
     mdViewer.render();
+    mdViewer.resize();
+    mdViewer.render();
+    const modelCount = typeof mdViewer.getModel === "function" ? 1 : 0;
+    if (!modelCount) throw new Error("The trajectory frame model could not be created.");
     byId("md-playback-status").textContent =
       `Ready · ${mdFrames.length} trajectory frame(s)`;
     drawEnergyChart(energies);
   } catch (error) {
-    byId("md-playback-status").textContent = error.message;
+    byId("md-playback-status").textContent =
+      `Trajectory viewer unavailable: ${error.message}`;
   }
 }
 
@@ -946,6 +951,7 @@ byId("md-play").addEventListener("click", () => {
     mdViewer.addModel(mdFrames[mdFrameIndex], "sdf");
     mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
     mdViewer.zoomTo();
+    mdViewer.resize();
     mdViewer.render();
   }, 200);
 });
@@ -963,6 +969,7 @@ byId("md-frame").addEventListener("input", (event) => {
     mdViewer.addModel(mdFrames[mdFrameIndex], "sdf");
     mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
     mdViewer.zoomTo();
+    mdViewer.resize();
     mdViewer.render();
   }
 });

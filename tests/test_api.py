@@ -271,6 +271,7 @@ def test_md_viewer_uses_explicit_frames_and_ready_status():
     assert 'id="md-frame"' in html
     assert 'id="load-md-trajectory"' in html
     assert 'mdViewer.removeAllModels()' in script
+    assert 'mdViewer.resize()' in script
     assert 'Trajectory not loaded' in script
     assert 'async function loadMdTrajectory' in script
 
