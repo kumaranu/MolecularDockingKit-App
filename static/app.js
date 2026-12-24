@@ -21,6 +21,8 @@ let mdViewer = null;
 let mdFrames = [];
 let mdFrameIndex = 0;
 let mdPlaying = null;
+let mdRenderMode = "svg";
+let mdRenderStyle = "stick";
 
 async function requestJson(url, options) {
   const response = await fetch(url, options);
@@ -695,7 +697,41 @@ async function showMdFrame(runId, frameIndex) {
   byId("md-frame").value = String(frameIndex);
   byId("md-frame-status").textContent =
     `Frame ${frameIndex} of ${Math.max(0, mdFrames.length - 1)}`;
-  await showMdFrameSvg(runId, frameIndex);
+  if (mdRenderMode === "3d") {
+    await showMdFrame3D(runId, frameIndex);
+  } else {
+    await showMdFrameSvg(runId, frameIndex);
+  }
+}
+
+async function showMdFrame3D(runId, frameIndex) {
+  try {
+    if (!window.$3Dmol) {
+      await showMdFrameSvg(runId, frameIndex);
+      return;
+    }
+    if (!mdViewer) {
+      mdViewer = $3Dmol.createViewer(byId("md-viewer"), {
+        backgroundColor: "#f0f5f6",
+      });
+    }
+    mdViewer.removeAllModels();
+    mdViewer.addModel(mdFrames[frameIndex], "sdf");
+    if (mdRenderStyle === "sphere") {
+      mdViewer.setStyle({}, { sphere: { scale: 0.28, colorscheme: "cyanCarbon" } });
+    } else if (mdRenderStyle === "line") {
+      mdViewer.setStyle({}, { line: { colorscheme: "cyanCarbon", linewidth: 1 } });
+    } else {
+      mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
+    }
+    mdViewer.zoomTo();
+    mdViewer.resize();
+    mdViewer.render();
+    byId("md-fallback").style.display = "none";
+    byId("md-viewer").style.display = "block";
+  } catch (error) {
+    await showMdFrameSvg(runId, frameIndex);
+  }
 }
 
 async function showMdFrameSvg(runId, frameIndex) {
@@ -954,7 +990,7 @@ byId("load-md-trajectory").addEventListener("click", () => {
   if (selectedMdRunId) loadMdTrajectory(selectedMdRunId);
 });
 byId("md-play").addEventListener("click", () => {
-  if (!mdViewer || !mdFrames.length) return;
+  if (!mdFrames.length) return;
   if (mdPlaying) clearInterval(mdPlaying);
   byId("md-playback-status").textContent = "Playing";
   mdPlaying = setInterval(() => {
@@ -962,7 +998,6 @@ byId("md-play").addEventListener("click", () => {
     byId("md-frame").value = String(mdFrameIndex);
     byId("md-frame-status").textContent =
       `Frame ${mdFrameIndex} of ${mdFrames.length - 1}`;
-    mdViewer.removeAllModels();
     showMdFrame(selectedMdRunId, mdFrameIndex);
   }, 200);
 });
@@ -975,9 +1010,15 @@ byId("md-pause").addEventListener("click", () => {
 byId("md-frame").addEventListener("input", (event) => {
   mdFrameIndex = Number(event.target.value);
   byId("md-frame-status").textContent = `Frame ${mdFrameIndex} of ${Math.max(0, mdFrames.length - 1)}`;
-  if (mdViewer) {
-    showMdFrame(selectedMdRunId, mdFrameIndex);
-  }
+  showMdFrame(selectedMdRunId, mdFrameIndex);
+});
+byId("md-render-mode").addEventListener("change", (event) => {
+  mdRenderMode = event.target.value;
+  if (selectedMdRunId) showMdFrame(selectedMdRunId, mdFrameIndex);
+});
+byId("md-render-style").addEventListener("change", (event) => {
+  mdRenderStyle = event.target.value;
+  if (selectedMdRunId && mdRenderMode === "3d") showMdFrame(selectedMdRunId, mdFrameIndex);
 });
 byId("compounds").addEventListener("input", markProjectDirty);
 byId("compound-file").addEventListener("change", importCompounds);

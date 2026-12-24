@@ -317,6 +317,8 @@ def test_md_viewer_uses_explicit_frames_and_ready_status():
     assert 'id="md-pause"' in html
     assert 'id="md-frame"' in html
     assert 'id="load-md-trajectory"' in html
+    assert 'id="md-render-mode"' in html
+    assert 'id="md-render-style"' in html
     assert 'mdViewer.removeAllModels()' in script
     assert 'showMdFrameSvg' in script
     assert '/frame/${frameIndex}/svg' in script

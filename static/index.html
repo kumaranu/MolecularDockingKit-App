@@ -120,6 +120,21 @@
             <input id="md-frame" type="range" min="0" max="0" value="0">
             <span id="md-frame-status">Frame 0</span>
           </div>
+          <div class="md-render-controls">
+            <label>Display
+              <select id="md-render-mode">
+                <option value="svg" selected>2D SVG fallback</option>
+                <option value="3d">Interactive 3D</option>
+              </select>
+            </label>
+            <label>3D style
+              <select id="md-render-style">
+                <option value="stick" selected>Stick</option>
+                <option value="sphere">Sphere</option>
+                <option value="line">Line</option>
+              </select>
+            </label>
+          </div>
           <canvas id="md-energy-chart" width="900" height="260"></canvas>
           <details class="disclosure"><summary>MD provenance and limitations</summary><dl id="md-provenance" class="result-metadata"></dl><ul id="md-limitations" class="result-limitations"></ul></details>
           <div class="batch-export-actions"><button id="download-md-trajectory" class="secondary-button" type="button">↓ Trajectory SDF</button><button id="download-md-final" class="secondary-button" type="button">↓ Final SDF</button><button id="download-md-energies" class="secondary-button" type="button">↓ Energies CSV</button><button id="download-md-json" class="secondary-button" type="button">↓ Run JSON</button></div>
