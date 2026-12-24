@@ -175,6 +175,10 @@ def test_md_availability_and_run_history(monkeypatch, tmp_path):
     assert runs[0]["config"]["steps"] == 10
     assert client.get(f"/api/md/runs/{run_id}").json()["status"] == "queued"
 
+    run = jobs.get_md_run(run_id)
+    assert run is not None
+    assert "trajectory_sdf" not in (run["result"] or {})
+
 
 def test_local_docking_requires_opt_in_and_tracks_job(monkeypatch, tmp_path):
     monkeypatch.delenv("MDK_ENABLE_LOCAL_JOBS", raising=False)
@@ -265,8 +269,10 @@ def test_md_viewer_uses_explicit_frames_and_ready_status():
     assert 'id="md-play"' in html
     assert 'id="md-pause"' in html
     assert 'id="md-frame"' in html
+    assert 'id="load-md-trajectory"' in html
     assert 'mdViewer.removeAllModels()' in script
-    assert 'Ready ·' in script
+    assert 'Trajectory not loaded' in script
+    assert 'async function loadMdTrajectory' in script
 
 
 def test_local_deploy_health_check_accepts_account_required_api():

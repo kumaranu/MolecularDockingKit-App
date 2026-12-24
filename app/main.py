@@ -188,7 +188,7 @@ def md_run(run_id: str) -> dict:
 @app.get("/api/md/runs/{run_id}/trajectory")
 def md_trajectory(run_id: str) -> Response:
     require_local_jobs()
-    run = jobs.get_md_run(run_id)
+    run = jobs.get_md_run_full(run_id)
     if run is None or run["status"] != "completed":
         raise HTTPException(404, "Completed MD trajectory not found.")
     trajectory = run["result"].get("trajectory_sdf") if run["result"] else None
@@ -204,7 +204,7 @@ def md_trajectory(run_id: str) -> Response:
 @app.get("/api/md/runs/{run_id}/final")
 def md_final(run_id: str) -> Response:
     require_local_jobs()
-    run = jobs.get_md_run(run_id)
+    run = jobs.get_md_run_full(run_id)
     if run is None or run["status"] != "completed":
         raise HTTPException(404, "Completed MD result not found.")
     final_sdf = run["result"].get("final_sdf") if run["result"] else None
@@ -220,7 +220,7 @@ def md_final(run_id: str) -> Response:
 @app.get("/api/md/runs/{run_id}/energies")
 def md_energies(run_id: str) -> Response:
     require_local_jobs()
-    run = jobs.get_md_run(run_id)
+    run = jobs.get_md_run_full(run_id)
     if run is None or run["status"] != "completed":
         raise HTTPException(404, "Completed MD result not found.")
     energies = run["result"].get("energies_csv") if run["result"] else None

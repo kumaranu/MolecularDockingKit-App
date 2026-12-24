@@ -654,16 +654,6 @@ async function showMdRun(runId) {
         run.status === "failed" ? `MD failed: ${run.error}` : `MD status: ${run.status}`;
       return;
     }
-    const [trajectoryResponse, energiesResponse, finalResponse] = await Promise.all([
-      fetch(`/api/md/runs/${runId}/trajectory`),
-      fetch(`/api/md/runs/${runId}/energies`),
-      fetch(`/api/md/runs/${runId}/final`),
-    ]);
-    if (!trajectoryResponse.ok || !energiesResponse.ok || !finalResponse.ok) {
-      throw new Error("MD artifacts could not be loaded.");
-    }
-    const trajectory = await trajectoryResponse.text();
-    const energies = await energiesResponse.text();
     byId("md-summary").textContent =
       `${run.name} · ${run.result.trajectory_frames} trajectory frame(s) · ${run.config.steps} steps`;
     renderMetadata("md-provenance", [
@@ -680,7 +670,40 @@ async function showMdRun(runId) {
       limitations.appendChild(item);
     }
     byId("md-result").hidden = false;
+    mdFrames = [];
+    byId("md-viewer").replaceChildren();
+    byId("md-playback-status").textContent = "Trajectory not loaded";
+    byId("md-frame-status").textContent = "Frame 0";
+    byId("load-md-trajectory").onclick = () => loadMdTrajectory(runId);
+    byId("download-md-trajectory").onclick = () => {
+      window.location.href = `/api/md/runs/${runId}/trajectory`;
+    };
+    byId("download-md-final").onclick = () => {
+      window.location.href = `/api/md/runs/${runId}/final`;
+    };
+    byId("download-md-energies").onclick = () => {
+      window.location.href = `/api/md/runs/${runId}/energies`;
+    };
+    byId("download-md-json").onclick = () => downloadJson(run, `md-${runId}.json`);
+  } catch (error) {
+    byId("md-viewer-status").textContent = error.message;
+  }
+}
+
+async function loadMdTrajectory(runId) {
+  try {
+    byId("md-playback-status").textContent = "Loading trajectory…";
+    const [trajectoryResponse, energiesResponse] = await Promise.all([
+      fetch(`/api/md/runs/${runId}/trajectory`),
+      fetch(`/api/md/runs/${runId}/energies`),
+    ]);
+    if (!trajectoryResponse.ok || !energiesResponse.ok) {
+      throw new Error("MD trajectory or energy artifacts could not be loaded.");
+    }
+    const trajectory = await trajectoryResponse.text();
+    const energies = await energiesResponse.text();
     mdFrames = trajectory.split(/\n\$\$\$\$/).filter((frame) => frame.trim());
+    if (!mdFrames.length) throw new Error("The trajectory contains no readable frames.");
     const range = byId("md-frame");
     range.min = "0";
     range.max = String(Math.max(0, mdFrames.length - 1));
@@ -698,14 +721,8 @@ async function showMdRun(runId) {
     byId("md-playback-status").textContent =
       `Ready · ${mdFrames.length} trajectory frame(s)`;
     drawEnergyChart(energies);
-    byId("download-md-trajectory").onclick = () => downloadText(trajectory, `md-${runId}-trajectory.sdf`, "chemical/x-mdl-sdfile");
-    byId("download-md-final").onclick = () => {
-      fetch(`/api/md/runs/${runId}/final`).then((response) => response.text()).then((text) => downloadText(text, `md-${runId}-final.sdf`, "chemical/x-mdl-sdfile"));
-    };
-    byId("download-md-energies").onclick = () => downloadText(energies, `md-${runId}-energies.csv`, "text/csv");
-    byId("download-md-json").onclick = () => downloadJson(run, `md-${runId}.json`);
   } catch (error) {
-    byId("md-viewer-status").textContent = error.message;
+    byId("md-playback-status").textContent = error.message;
   }
 }
 
@@ -913,6 +930,9 @@ byId("download").addEventListener("click", downloadResult);
 byId("dock").addEventListener("click", runDocking);
 byId("run-md").addEventListener("click", runMD);
 byId("refresh-md").addEventListener("click", refreshMdRuns);
+byId("load-md-trajectory").addEventListener("click", () => {
+  if (selectedMdRunId) loadMdTrajectory(selectedMdRunId);
+});
 byId("md-play").addEventListener("click", () => {
   if (!mdViewer || !mdFrames.length) return;
   if (mdPlaying) clearInterval(mdPlaying);
