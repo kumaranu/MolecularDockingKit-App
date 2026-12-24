@@ -147,6 +147,53 @@ def test_docking_status_reports_configured_resource_limits(monkeypatch):
     assert data["account_storage_limit_bytes"] == "102400"
 
 
+def test_md_frame_svg_endpoint_renders(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    project = jobs.create_project("MD SVG", "3sxr")["id"]
+    run_id = jobs.create_md_run(
+        project,
+        "ethanol",
+        "CCO",
+        {
+            "steps": 2,
+            "timestep_fs": 0.5,
+            "temperature_k": 300,
+            "friction_per_fs": 0.01,
+            "sample_interval": 1,
+            "seed": 42,
+        },
+    )
+    trajectory_sdf = (
+        "ethanol\n"
+        " RDKit          3D\n\n"
+        "  3  2  0  0  0  0  0  0  0  0999 V2000\n"
+        "    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+        "    1.2000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+        "    2.0000    0.5000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n"
+        "  1  2  1  0  0  0\n"
+        "  2  3  1  0  0  0\n"
+        "M  END\n"
+        ">  <FRAME>\n0\n\n"
+        "M  END\n"
+    )
+    jobs.finish_md_run(
+        run_id,
+        result={
+            "trajectory_frames": 1,
+            "trajectory_sdf": trajectory_sdf,
+            "final_sdf": trajectory_sdf,
+            "energies_csv": "step,time_fs,potential_energy_ev\n",
+            "limitations": [],
+        },
+    )
+    response = client.get(f"/api/md/runs/{run_id}/frame/0/svg")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/svg+xml")
+    assert "<svg" in response.text
+    assert "bounds" in response.text.lower() or len(response.text) > 100
+
+
 def test_md_availability_and_run_history(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
@@ -271,9 +318,11 @@ def test_md_viewer_uses_explicit_frames_and_ready_status():
     assert 'id="md-frame"' in html
     assert 'id="load-md-trajectory"' in html
     assert 'mdViewer.removeAllModels()' in script
-    assert 'mdViewer.resize()' in script
+    assert 'showMdFrameSvg' in script
+    assert '/frame/${frameIndex}/svg' in script
     assert 'Trajectory not loaded' in script
     assert 'async function loadMdTrajectory' in script
+    assert 'await showMdFrameSvg(runId, frameIndex)' in script
     assert 'async function showMdFrameSvg' in script
     assert '/frame/${frameIndex}/svg' in script
 

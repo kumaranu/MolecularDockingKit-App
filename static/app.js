@@ -695,24 +695,7 @@ async function showMdFrame(runId, frameIndex) {
   byId("md-frame").value = String(frameIndex);
   byId("md-frame-status").textContent =
     `Frame ${frameIndex} of ${Math.max(0, mdFrames.length - 1)}`;
-  if (!window.$3Dmol) {
-    await showMdFrameSvg(runId, frameIndex);
-    return;
-  }
-  try {
-    mdViewer.removeAllModels();
-    mdViewer.addModel(mdFrames[frameIndex], "sdf");
-    mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
-    mdViewer.zoomTo();
-    mdViewer.resize();
-    mdViewer.render();
-    byId("md-fallback").hidden = true;
-    byId("md-fallback").style.display = "none";
-    byId("md-viewer").style.display = "block";
-    byId("md-viewer").hidden = false;
-  } catch (error) {
-    await showMdFrameSvg(runId, frameIndex);
-  }
+  await showMdFrameSvg(runId, frameIndex);
 }
 
 async function showMdFrameSvg(runId, frameIndex) {
