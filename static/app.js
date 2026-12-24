@@ -1151,10 +1151,14 @@ function applyMdMeasurements() {
     });
   }
   if (mdShowAtomLabels) {
-    mdSelectedAtomIndices.forEach((atomIndex) => {
-      const atom = mdAtomDetails(model, atomIndex);
-      const position = mdAtomPosition(model, atomIndex);
-      if (!atom || !position) return;
+    model.selectedAtoms({}).forEach((atom) => {
+      const atomIndex = Number.isInteger(atom.index)
+        ? atom.index
+        : Number.isInteger(atom.serial)
+          ? atom.serial - 1
+          : null;
+      if (atomIndex === null) return;
+      const position = { x: atom.x, y: atom.y, z: atom.z };
       const element = atom.elem || "X";
       mdViewer.addLabel(`${element}${atomIndex + 1}`, {
         position,
@@ -1572,6 +1576,9 @@ byId("md-clear-measurement-series").addEventListener("click", () => {
 document.addEventListener("pointerdown", (event) => {
   const viewerElement = byId("md-viewer");
   if (viewerElement && viewerElement.contains(event.target)) return;
+  if (event.target.closest(
+    ".md-measurement-controls, .md-chart-controls, .md-render-controls, .md-playback"
+  )) return;
   if (mdSelectedAtomIndices.length) clearMdMeasurements();
 });
 byId("compounds").addEventListener("input", markProjectDirty);
