@@ -15,6 +15,12 @@ let currentTargetId = "3sxr";
 let targetCatalog = [];
 let accountAuthenticated = false;
 let quotaRequestId = 0;
+let mdRuns = [];
+let selectedMdRunId = null;
+let mdViewer = null;
+let mdFrames = [];
+let mdFrameIndex = 0;
+let mdPlaying = null;
 
 async function requestJson(url, options) {
   const response = await fetch(url, options);
@@ -299,7 +305,7 @@ function setProjectBusy(busy) {
     byId(id).disabled = busy || !workspaceEnabled;
   }
   byId("custom-chain").disabled = busy || !workspaceEnabled || byId("custom-preparation").value === "prepared";
-  for (const id of ["save-compounds", "dock"]) {
+  for (const id of ["save-compounds", "dock", "run-md"]) {
     byId(id).disabled = busy || !workspaceEnabled || !currentProjectId;
   }
 }
@@ -346,6 +352,7 @@ async function loadProject(projectId, jobId = null) {
     byId("project-status").textContent = `Project "${project.name}" loaded.`;
     setLocation(jobId);
     await refreshHistory();
+    await refreshMdRuns();
   } finally {
     setProjectBusy(false);
   }
@@ -572,6 +579,171 @@ function renderBatchHistory() {
   return jobs;
 }
 
+async function refreshMdRuns() {
+  if (!currentProjectId) return;
+  try {
+    mdRuns = await requestJson(`/api/projects/${currentProjectId}/md/runs`);
+    const body = byId("md-history");
+    body.replaceChildren();
+    for (const run of mdRuns) {
+      const row = document.createElement("tr");
+      cell(row, run.name);
+      cell(row, run.status);
+      cell(row, run.result?.trajectory_frames ?? "—");
+      cell(row, run.config?.steps ?? "—");
+      cell(row, run.created_at);
+      const action = document.createElement("button");
+      action.className = "text-button";
+      action.type = "button";
+      action.textContent = "View";
+      action.addEventListener("click", () => showMdRun(run.id));
+      const actionCell = document.createElement("td");
+      actionCell.appendChild(action);
+      row.appendChild(actionCell);
+      body.appendChild(row);
+    }
+    byId("md-history-status").textContent = mdRuns.length
+      ? `${mdRuns.length} MD run(s).`
+      : "No MD runs in this project yet.";
+  } catch (error) {
+    byId("md-history-status").textContent = `Could not load MD runs: ${error.message}`;
+  }
+}
+
+function drawEnergyChart(csvText) {
+  const canvas = byId("md-energy-chart");
+  const context = canvas.getContext("2d");
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  const lines = csvText.trim().split(/\r?\n/);
+  if (lines.length < 2) return;
+  const headers = lines.shift().split(",");
+  const rows = lines.map((line) => line.split(",").map(Number));
+  const xIndex = headers.indexOf("time_fs");
+  const yIndex = headers.indexOf("potential_energy_ev");
+  if (xIndex < 0 || yIndex < 0) return;
+  const xs = rows.map((row) => row[xIndex]);
+  const ys = rows.map((row) => row[yIndex]);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const padding = 35;
+  context.strokeStyle = "#258e84";
+  context.lineWidth = 2;
+  context.beginPath();
+  rows.forEach((row, index) => {
+    const x = padding + (maxX === minX ? 0 : (row[xIndex] - minX) / (maxX - minX)) * (canvas.width - 2 * padding);
+    const y = canvas.height - padding - (maxY === minY ? 0.5 : (row[yIndex] - minY) / (maxY - minY)) * (canvas.height - 2 * padding);
+    if (index === 0) context.moveTo(x, y);
+    else context.lineTo(x, y);
+  });
+  context.stroke();
+  context.fillStyle = "#536d74";
+  context.font = "12px DM Sans";
+  context.fillText("Potential energy (eV)", padding, 20);
+  context.fillText("Time (fs)", canvas.width - 90, canvas.height - 10);
+}
+
+async function showMdRun(runId) {
+  selectedMdRunId = runId;
+  byId("md-result").hidden = true;
+  try {
+    const run = await requestJson(`/api/md/runs/${runId}`);
+    if (run.status !== "completed") {
+      byId("md-viewer-status").textContent =
+        run.status === "failed" ? `MD failed: ${run.error}` : `MD status: ${run.status}`;
+      return;
+    }
+    const [trajectoryResponse, energiesResponse, finalResponse] = await Promise.all([
+      fetch(`/api/md/runs/${runId}/trajectory`),
+      fetch(`/api/md/runs/${runId}/energies`),
+      fetch(`/api/md/runs/${runId}/final`),
+    ]);
+    if (!trajectoryResponse.ok || !energiesResponse.ok || !finalResponse.ok) {
+      throw new Error("MD artifacts could not be loaded.");
+    }
+    const trajectory = await trajectoryResponse.text();
+    const energies = await energiesResponse.text();
+    byId("md-summary").textContent =
+      `${run.name} · ${run.result.trajectory_frames} trajectory frame(s) · ${run.config.steps} steps`;
+    renderMetadata("md-provenance", [
+      ["Run ID", run.id],
+      ["Created (UTC)", run.created_at],
+      ...Object.entries(run.config).map(([key, value]) => [`Setting: ${key}`, value]),
+      ...Object.entries(run.result.output_sha256 || {}).map(([key, value]) => [`SHA-256: ${key}`, value]),
+    ]);
+    const limitations = byId("md-limitations");
+    limitations.replaceChildren();
+    for (const limitation of run.result.limitations || []) {
+      const item = document.createElement("li");
+      item.textContent = limitation;
+      limitations.appendChild(item);
+    }
+    byId("md-result").hidden = false;
+    mdFrames = trajectory.split(/\n\$\$\$\$/).filter((frame) => frame.trim());
+    const range = byId("md-frame");
+    range.min = "0";
+    range.max = String(Math.max(0, mdFrames.length - 1));
+    range.value = "0";
+    mdFrameIndex = 0;
+    byId("md-frame-status").textContent = `Frame 0 of ${mdFrames.length - 1}`;
+    byId("md-viewer").replaceChildren();
+    if (!window.$3Dmol) throw new Error("3D viewer library could not be loaded.");
+    mdViewer = $3Dmol.createViewer(byId("md-viewer"), { backgroundColor: "#f0f5f6" });
+    mdViewer.addModelsAsFrames(trajectory, "sdf");
+    mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
+    mdViewer.zoomTo();
+    mdViewer.render();
+    drawEnergyChart(energies);
+    byId("download-md-trajectory").onclick = () => downloadText(trajectory, `md-${runId}-trajectory.sdf`, "chemical/x-mdl-sdfile");
+    byId("download-md-final").onclick = () => {
+      fetch(`/api/md/runs/${runId}/final`).then((response) => response.text()).then((text) => downloadText(text, `md-${runId}-final.sdf`, "chemical/x-mdl-sdfile"));
+    };
+    byId("download-md-energies").onclick = () => downloadText(energies, `md-${runId}-energies.csv`, "text/csv");
+    byId("download-md-json").onclick = () => downloadJson(run, `md-${runId}.json`);
+  } catch (error) {
+    byId("md-viewer-status").textContent = error.message;
+  }
+}
+
+async function runMD() {
+  try {
+    if (!currentProjectId) throw new Error("Select a project first.");
+    const compounds = readCompounds();
+    const compound = compounds[0];
+    setProjectBusy(true);
+    byId("md-status").textContent = "Submitting isolated-molecule MD…";
+    const run = await requestJson(`/api/projects/${currentProjectId}/md/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        compound,
+        steps: Number(byId("md-steps").value),
+        timestep_fs: Number(byId("md-timestep").value),
+        temperature_k: Number(byId("md-temperature").value),
+        friction_per_fs: Number(byId("md-friction").value),
+        sample_interval: Number(byId("md-sample-interval").value),
+        seed: Number(byId("md-seed").value),
+      }),
+    });
+    byId("md-status").textContent = `Queued MD run ${run.id}.`;
+    await refreshMdRuns();
+  } catch (error) {
+    byId("md-status").textContent = `MD unavailable: ${error.message}`;
+  } finally {
+    setProjectBusy(false);
+  }
+}
+
+function downloadText(text, filename, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function csvValue(value) {
   const text = value === null || value === undefined ? "" : String(value);
   return `"${text.replaceAll('"', '""')}"`;
@@ -701,13 +873,32 @@ async function initialize() {
       const selected = await loadProjects(projectId || "default");
       await loadProject(selected, previousJob && /^[0-9a-f]{32}$/.test(previousJob) ? previousJob : null);
       byId("refresh-jobs").disabled = false;
-      setInterval(() => { if (!document.hidden) refreshHistory(); }, 3000);
+      setInterval(() => {
+        if (!document.hidden) {
+          refreshHistory();
+          refreshMdRuns();
+        }
+      }, 3000);
     } else {
       byId("project-status").textContent = "Enable local docking to use saved projects and job history.";
     }
   } catch (error) {
     byId("docking-availability").textContent = error.message;
     byId("project-status").textContent = `Could not load workspace: ${error.message}`;
+  }
+  try {
+    const mdResponse = await fetch("/api/md");
+    if (!mdResponse.ok) throw new Error("Could not check MD availability.");
+    const mdAvailability = await mdResponse.json();
+    byId("md-availability").textContent = mdAvailability.enabled
+      ? "MD enabled · isolated-molecule vacuum simulation"
+      : mdAvailability.available
+        ? "MD disabled · enable local jobs"
+        : "Disabled · install the ase-md-workflows package";
+    byId("run-md").disabled = !mdAvailability.enabled;
+    byId("refresh-md").disabled = !mdAvailability.enabled;
+  } catch (error) {
+    byId("md-availability").textContent = error.message;
   }
   if (!currentProjectId && targetCatalog.length) updateTarget();
   loadBenchmarkCases();
@@ -717,6 +908,22 @@ byId("load-example").addEventListener("click", loadTargetExamples);
 byId("run").addEventListener("click", runAnalysis);
 byId("download").addEventListener("click", downloadResult);
 byId("dock").addEventListener("click", runDocking);
+byId("run-md").addEventListener("click", runMD);
+byId("refresh-md").addEventListener("click", refreshMdRuns);
+byId("md-play").addEventListener("click", () => {
+  if (mdViewer) mdViewer.animate({ loop: "backAndForth", interval: 200 });
+});
+byId("md-pause").addEventListener("click", () => {
+  if (mdViewer) mdViewer.pauseAnimate();
+});
+byId("md-frame").addEventListener("input", (event) => {
+  mdFrameIndex = Number(event.target.value);
+  byId("md-frame-status").textContent = `Frame ${mdFrameIndex} of ${Math.max(0, mdFrames.length - 1)}`;
+  if (mdViewer) {
+    if (typeof mdViewer.setFrame === "function") mdViewer.setFrame(mdFrameIndex);
+    mdViewer.render();
+  }
+});
 byId("compounds").addEventListener("input", markProjectDirty);
 byId("compound-file").addEventListener("change", importCompounds);
 byId("save-compounds").addEventListener("click", saveCompounds);
