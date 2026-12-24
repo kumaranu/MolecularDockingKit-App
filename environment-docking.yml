@@ -8,3 +8,6 @@ dependencies:
   - openbabel
   - pdbfixer
   - rdkit
+  - pip
+  - pip:
+      - "ase-md-workflows @ git+https://github.com/kumaranu/ase-md-workflows.git@749a2b4d1399266afef30ea222f8839593ea18b4"

@@ -263,6 +263,73 @@ def rbdock_command(docking_seed: int | None) -> list[str]:
     return command
 
 
+def execute_md(run: dict) -> dict:
+    try:
+        from ase_md_workflows import MDConfig, molecule_from_smiles, run_md
+        from ase.io import read
+    except ImportError as exc:
+        raise RuntimeError(
+            "ASE-MD workflows are unavailable. Install the 'md' optional dependency "
+            "or the docking worker environment."
+        ) from exc
+
+    workdir = jobs.data_dir() / "md-runs" / run["id"]
+    workdir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    config_values = json.loads(run["config"])
+    config = MDConfig(
+        steps=config_values["steps"],
+        timestep_fs=config_values["timestep_fs"],
+        temperature_k=config_values["temperature_k"],
+        friction_per_fs=config_values["friction_per_fs"],
+        sample_interval=config_values["sample_interval"],
+        seed=config_values["seed"],
+    )
+    molecule = molecule_from_smiles(run["smiles"], seed=config.seed)
+    md_result = run_md(molecule, workdir, config)
+
+    frames = read(str(md_result.trajectory), ":")
+    trajectory_mol = Chem.Mol(molecule)
+    trajectory_blocks = []
+    for frame_index, frame in enumerate(frames):
+        mol = Chem.Mol(trajectory_mol)
+        conformer = mol.GetConformer()
+        for atom_index, position in enumerate(frame.positions):
+            conformer.SetAtomPosition(atom_index, position)
+        mol.SetProp("_Name", f"{run['name']} frame {frame_index}")
+        block = Chem.MolToMolBlock(mol)
+        trajectory_blocks.append(
+            block + "\n>  <FRAME>\n"
+            f"{frame_index}\n\n>  <TIME_FS>\n"
+            f"{frame_index * config.sample_interval * config.timestep_fs}\n\n$$$$\n"
+        )
+
+    trajectory_sdf = "".join(trajectory_blocks)
+    final_sdf = md_result.final_sdf.read_text(encoding="utf-8")
+    energies_csv = md_result.energies.read_text(encoding="utf-8")
+    metadata = md_result.metadata.read_text(encoding="utf-8")
+    return {
+        "name": run["name"],
+        "smiles": run["smiles"],
+        "workflow": "isolated-molecule Langevin MD",
+        "limitations": [
+            "Vacuum, isolated-molecule MMFF94 dynamics only.",
+            "No solvent, protein, periodic boundaries, or binding free energy.",
+            "A completed trajectory is not experimentally validated.",
+        ],
+        "settings": json.loads(metadata)["config"],
+        "versions": json.loads(metadata),
+        "trajectory_sdf": trajectory_sdf,
+        "final_sdf": final_sdf,
+        "energies_csv": energies_csv,
+        "trajectory_frames": len(frames),
+        "output_sha256": {
+            "trajectory_sdf": hashlib.sha256(trajectory_sdf.encode("utf-8")).hexdigest(),
+            "final_sdf": hashlib.sha256(final_sdf.encode("utf-8")).hexdigest(),
+            "energies_csv": hashlib.sha256(energies_csv.encode("utf-8")).hexdigest(),
+        },
+    }
+
+
 def execute(job: dict) -> dict:
     workdir = jobs.data_dir() / "jobs" / job["id"]
     workdir.mkdir(mode=0o700, parents=True, exist_ok=False)
@@ -416,6 +483,43 @@ def apply_job_resource_limits() -> None:
         resource.setrlimit(resource.RLIMIT_FSIZE, (output_bytes, output_bytes))
 
 
+def execute_md_with_timeout(run: dict, workspace: str, timeout: float) -> dict:
+    started_at = time.monotonic()
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", dir=jobs.data_dir()) as result_file:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "app.worker", "--execute-job", str(result_file.fileno())],
+            stdin=subprocess.PIPE,
+            text=True,
+            pass_fds=(result_file.fileno(),),
+            start_new_session=True,
+            preexec_fn=apply_job_resource_limits,
+        )
+        try:
+            process.communicate(
+                json.dumps({"md_run": run, "workspace": workspace}),
+                timeout=timeout,
+            )
+        except BaseException:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+            raise
+        result_file.seek(0)
+        response = json.load(result_file)
+        if process.returncode != 0:
+            raise RuntimeError(response.get("error", f"MD subprocess failed (exit {process.returncode})."))
+        if not isinstance(response.get("result"), dict):
+            raise RuntimeError("MD subprocess returned an invalid result.")
+        result = response["result"]
+        result["resource_usage"] = {
+            "elapsed_seconds": round(time.monotonic() - started_at, 3),
+            "timeout_seconds": timeout,
+        }
+        return result
+
+
 def execute_with_timeout(job: dict, workspace: str, timeout: float) -> dict:
     started_at = time.monotonic()
     with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", dir=jobs.data_dir()) as result_file:
@@ -466,7 +570,10 @@ def main() -> None:
             try:
                 payload = json.load(sys.stdin)
                 with jobs.account_workspace(payload["workspace"]):
-                    result = execute(payload["job"])
+                    if "md_run" in payload:
+                        result = execute_md(payload["md_run"])
+                    else:
+                        result = execute(payload["job"])
                 json.dump({"result": result}, result_file)
             except Exception as exc:
                 logger.exception("Docking subprocess failed")
@@ -518,11 +625,13 @@ def main() -> None:
                 if workspace not in initialized:
                     with jobs.account_workspace(workspace):
                         jobs.fail_interrupted_jobs()
+                        jobs.fail_interrupted_md_runs()
                     initialized.add(workspace)
             if not ready:
                 print("Local docking worker ready.", flush=True)
                 ready = True
             job = None
+            md_run = None
             for offset in range(len(workspaces)):
                 index = (cursor + offset) % len(workspaces)
                 with jobs.account_workspace(workspaces[index]):
@@ -544,6 +653,31 @@ def main() -> None:
                         else:
                             jobs.finish_job(job["id"], result=result)
                             print(f"Job {job['id']} completed.", flush=True)
+                        break
+                    md_run = jobs.claim_md_run()
+                    if md_run:
+                        cursor = (index + 1) % len(workspaces)
+                        print(f"Running MD {md_run['id']}.", flush=True)
+                        try:
+                            result = (
+                                execute_md_with_timeout(md_run, workspaces[index], job_timeout)
+                                if job_timeout is not None else execute_md(md_run)
+                            )
+                        except subprocess.TimeoutExpired:
+                            logger.exception("MD job %s timed out", md_run["id"])
+                            jobs.finish_md_run(
+                                md_run["id"],
+                                error=f"MD job exceeded its {job_timeout}-second time limit.",
+                            )
+                        except Exception as exc:
+                            logger.exception("MD job %s failed", md_run["id"])
+                            jobs.finish_md_run(
+                                md_run["id"],
+                                error=str(exc) or type(exc).__name__,
+                            )
+                        else:
+                            jobs.finish_md_run(md_run["id"], result=result)
+                            print(f"MD {md_run['id']} completed.", flush=True)
                         break
             if args.once:
                 return

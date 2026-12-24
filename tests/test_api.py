@@ -147,6 +147,35 @@ def test_docking_status_reports_configured_resource_limits(monkeypatch):
     assert data["account_storage_limit_bytes"] == "102400"
 
 
+def test_md_availability_and_run_history(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    availability = client.get("/api/md")
+    assert availability.status_code == 200
+    assert set(availability.json()) >= {"enabled", "available", "limitations"}
+
+    project = client.get("/api/projects").json()[0]
+    submitted = client.post(
+        f"/api/projects/{project['id']}/md/runs",
+        json={
+            "compound": {"name": "ethanol", "smiles": "CCO"},
+            "steps": 10,
+            "timestep_fs": 0.5,
+            "temperature_k": 300,
+            "friction_per_fs": 0.01,
+            "sample_interval": 5,
+            "seed": 42,
+        },
+    )
+    assert submitted.status_code == 202
+    run_id = submitted.json()["id"]
+    runs = client.get(f"/api/projects/{project['id']}/md/runs").json()
+    assert len(runs) == 1
+    assert runs[0]["id"] == run_id
+    assert runs[0]["config"]["steps"] == 10
+    assert client.get(f"/api/md/runs/{run_id}").json()["status"] == "queued"
+
+
 def test_local_docking_requires_opt_in_and_tracks_job(monkeypatch, tmp_path):
     monkeypatch.delenv("MDK_ENABLE_LOCAL_JOBS", raising=False)
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))

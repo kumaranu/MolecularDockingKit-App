@@ -2,6 +2,7 @@ import sqlite3
 import subprocess
 import sys
 import time
+import json
 
 import pytest
 
@@ -265,6 +266,34 @@ def test_batch_reference_rejects_bad_identifiers(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
     with pytest.raises(ValueError, match="Invalid batch identifier"):
         worker.use_batch_reference({"batch_id": "../bad"}, tmp_path)
+
+
+def test_execute_md_creates_provenance_and_trajectory(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    run = {
+        "id": "m" * 32,
+        "name": "ethanol",
+        "smiles": "CCO",
+        "config": json.dumps({
+            "steps": 4,
+            "timestep_fs": 0.5,
+            "temperature_k": 300,
+            "friction_per_fs": 0.01,
+            "sample_interval": 2,
+            "seed": 42,
+        }),
+    }
+    result = worker.execute_md(run)
+    assert result["workflow"] == "isolated-molecule Langevin MD"
+    assert result["trajectory_frames"] >= 3
+    assert "potential_energy_ev" in result["energies_csv"]
+    assert "MD5" not in result["final_sdf"]
+    assert result["trajectory_sdf"].count("$$$$") >= 3
+    assert set(result["output_sha256"]) == {
+        "trajectory_sdf",
+        "final_sdf",
+        "energies_csv",
+    }
 
 
 def test_redocking_rmsd_uses_receptor_frame_and_only_matches_reference():
