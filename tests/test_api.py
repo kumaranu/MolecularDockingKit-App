@@ -169,6 +169,26 @@ def test_standalone_md_3d_viewer_contains_all_styles(tmp_path):
     assert "Playing" in report
 
 
+def test_md_app_3d_playback_uses_loaded_frames():
+    app_js = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(
+        encoding="utf-8"
+    )
+    index_html = (Path(__file__).resolve().parents[1] / "static" / "index.html").read_text(
+        encoding="utf-8"
+    )
+    assert "mdFrameSdfs[frameIndex]" in app_js
+    assert "/frame/${frameIndex}/sdf" in app_js
+    assert "}, 500);" in app_js
+    assert "Playing · frame" in app_js
+    assert "ball-stick" in app_js
+    assert "Cross" in index_html
+    assert "Ball and Stick" in index_html
+    style_css = (Path(__file__).resolve().parents[1] / "static" / "style.css").read_text(
+        encoding="utf-8"
+    )
+    assert "#md-viewer{position:absolute;inset:0}" in style_css
+
+
 def test_verify_md_notebook_adds_repository_root_to_path():
     notebook = json.loads(
         (Path(__file__).resolve().parents[1] / "notebooks" / "verify_md_3d.ipynb").read_text(

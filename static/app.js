@@ -23,6 +23,8 @@ let mdFrameIndex = 0;
 let mdPlaying = null;
 let mdRenderMode = "svg";
 let mdRenderStyle = "stick";
+let mdFrameRenderToken = 0;
+let mdFrameSdfs = [];
 
 async function requestJson(url, options) {
   const response = await fetch(url, options);
@@ -693,26 +695,32 @@ async function showMdRun(runId) {
 }
 
 async function showMdFrame(runId, frameIndex) {
+  const renderToken = ++mdFrameRenderToken;
   mdFrameIndex = frameIndex;
   byId("md-frame").value = String(frameIndex);
   byId("md-frame-status").textContent =
     `Frame ${frameIndex} of ${Math.max(0, mdFrames.length - 1)}`;
   if (mdRenderMode === "3d") {
-    await showMdFrame3D(runId, frameIndex);
+    await showMdFrame3D(runId, frameIndex, renderToken);
   } else {
     await showMdFrameSvg(runId, frameIndex);
   }
 }
 
-async function showMdFrame3D(runId, frameIndex) {
+async function showMdFrame3D(runId, frameIndex, renderToken) {
   try {
     if (!window.$3Dmol) {
       await showMdFrameSvg(runId, frameIndex);
       return;
     }
-    const response = await fetch(`/api/md/runs/${runId}/frame/${frameIndex}/sdf`);
-    if (!response.ok) throw new Error("The 3D trajectory frame could not be loaded.");
-    const sdf = await response.text();
+    let sdf = mdFrameSdfs[frameIndex];
+    if (!sdf) {
+      const response = await fetch(`/api/md/runs/${runId}/frame/${frameIndex}/sdf`);
+      if (!response.ok) throw new Error("The 3D trajectory frame could not be loaded.");
+      sdf = await response.text();
+      mdFrameSdfs[frameIndex] = sdf;
+    }
+    if (renderToken !== mdFrameRenderToken) return;
     if (!mdViewer) {
       mdViewer = $3Dmol.createViewer(byId("md-viewer"), {
         backgroundColor: "#f0f5f6",
@@ -724,6 +732,13 @@ async function showMdFrame3D(runId, frameIndex) {
       mdViewer.setStyle({}, { sphere: { scale: 0.28, colorscheme: "cyanCarbon" } });
     } else if (mdRenderStyle === "line") {
       mdViewer.setStyle({}, { line: { colorscheme: "cyanCarbon", linewidth: 1 } });
+    } else if (mdRenderStyle === "cross") {
+      mdViewer.setStyle({}, { cross: { scale: 0.8, linewidth: 1, colorscheme: "cyanCarbon" } });
+    } else if (mdRenderStyle === "ball-stick") {
+      mdViewer.setStyle({}, {
+        stick: { radius: 0.12, colorscheme: "cyanCarbon" },
+        sphere: { scale: 0.25, colorscheme: "cyanCarbon" },
+      });
     } else {
       mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
     }
@@ -760,6 +775,7 @@ async function loadMdTrajectory(runId) {
     if (!trajectoryResponse.ok || !energiesResponse.ok) {
       throw new Error("MD trajectory or energy artifacts could not be loaded.");
     }
+    mdFrameSdfs = [];
     const trajectory = await trajectoryResponse.text();
     const energies = await energiesResponse.text();
     mdFrames = trajectory.split(/\n\$\$\$\$/).filter((frame) => frame.trim());
@@ -995,14 +1011,18 @@ byId("load-md-trajectory").addEventListener("click", () => {
 byId("md-play").addEventListener("click", () => {
   if (!mdFrames.length) return;
   if (mdPlaying) clearInterval(mdPlaying);
-  byId("md-playback-status").textContent = "Playing";
-  mdPlaying = setInterval(() => {
+  byId("md-playback-status").textContent = `Playing · frame ${mdFrameIndex} of ${mdFrames.length - 1}`;
+  const advance = () => {
     mdFrameIndex = mdFrameIndex >= mdFrames.length - 1 ? 0 : mdFrameIndex + 1;
     byId("md-frame").value = String(mdFrameIndex);
     byId("md-frame-status").textContent =
       `Frame ${mdFrameIndex} of ${mdFrames.length - 1}`;
+    byId("md-playback-status").textContent = `Playing · frame ${mdFrameIndex} of ${mdFrames.length - 1}`;
     showMdFrame(selectedMdRunId, mdFrameIndex);
-  }, 200);
+  };
+  mdPlaying = setInterval(() => {
+    advance();
+  }, 500);
 });
 byId("md-pause").addEventListener("click", () => {
   if (mdPlaying) clearInterval(mdPlaying);
@@ -1011,6 +1031,10 @@ byId("md-pause").addEventListener("click", () => {
     `Paused · frame ${mdFrameIndex} of ${Math.max(0, mdFrames.length - 1)}`;
 });
 byId("md-frame").addEventListener("input", (event) => {
+  if (mdPlaying) {
+    clearInterval(mdPlaying);
+    mdPlaying = null;
+  }
   mdFrameIndex = Number(event.target.value);
   byId("md-frame-status").textContent = `Frame ${mdFrameIndex} of ${Math.max(0, mdFrames.length - 1)}`;
   showMdFrame(selectedMdRunId, mdFrameIndex);
