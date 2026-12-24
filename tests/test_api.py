@@ -183,6 +183,16 @@ def test_md_app_3d_playback_uses_loaded_frames():
     assert "ball-stick" in app_js
     assert "Cross" in index_html
     assert "Ball and Stick" in index_html
+    assert 'id="md-time-unit"' in index_html
+    assert 'id="md-energy-unit"' in index_html
+    assert 'id="md-shift-energy"' in index_html
+    assert 'id="md-ball-scale"' in index_html
+    assert 'id="md-stick-radius"' in index_html
+    assert 'id="md-measurement-type"' in index_html
+    assert "mdDihedral(" in app_js
+    assert "mdDistance(" in app_js
+    assert "mdAngle(" in app_js
+    assert "await loadMdTrajectory(runId)" in app_js
     style_css = (Path(__file__).resolve().parents[1] / "static" / "style.css").read_text(
         encoding="utf-8"
     )
@@ -384,6 +394,8 @@ def test_md_viewer_uses_explicit_frames_and_ready_status():
     assert 'id="load-md-trajectory"' in html
     assert 'id="md-render-mode"' in html
     assert 'id="md-render-style"' in html
+    assert 'id="md-energy-chart"' in html
+    assert 'id="md-measurement-type"' in html
     assert 'mdViewer.removeAllModels()' in script
     assert 'showMdFrameSvg' in script
     assert '/frame/${frameIndex}/svg' in script

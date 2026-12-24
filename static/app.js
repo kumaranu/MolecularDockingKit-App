@@ -25,6 +25,15 @@ let mdRenderMode = "svg";
 let mdRenderStyle = "stick";
 let mdFrameRenderToken = 0;
 let mdFrameSdfs = [];
+let mdEnergyRows = [];
+let mdTimeUnit = "fs";
+let mdEnergyUnit = "eV";
+let mdShiftEnergyMin = false;
+let mdSelectedAtomIndices = [];
+let mdMeasurementType = "distance";
+let mdBallScale = 0.25;
+let mdStickRadius = 0.12;
+let mdEnergyCsv = "";
 
 async function requestJson(url, options) {
   const response = await fetch(url, options);
@@ -625,27 +634,105 @@ function drawEnergyChart(csvText) {
   const xIndex = headers.indexOf("time_fs");
   const yIndex = headers.indexOf("potential_energy_ev");
   if (xIndex < 0 || yIndex < 0) return;
-  const xs = rows.map((row) => row[xIndex]);
-  const ys = rows.map((row) => row[yIndex]);
+  mdEnergyRows = rows;
+  const timeScale = mdTimeUnit === "ps" ? 0.001 : 1;
+  const energyScale = mdEnergyUnit === "kcal/mol" ? 23.06035 : mdEnergyUnit === "kJ/mol" ? 96.485 : 1;
+  let xs = rows.map((row) => row[xIndex] * timeScale);
+  let ys = rows.map((row) => row[yIndex] * energyScale);
+  const yOffset = mdShiftEnergyMin ? Math.min(...ys) : 0;
+  ys = ys.map((value) => value - yOffset);
   const minX = Math.min(...xs);
   const maxX = Math.max(...xs);
   const minY = Math.min(...ys);
   const maxY = Math.max(...ys);
-  const padding = 35;
+  const padding = { left: 72, right: 28, top: 28, bottom: 52 };
+  const plotWidth = canvas.width - padding.left - padding.right;
+  const plotHeight = canvas.height - padding.top - padding.bottom;
+  const xAt = (value) => padding.left + (maxX === minX ? 0 : (value - minX) / (maxX - minX)) * plotWidth;
+  const yAt = (value) => padding.top + (1 - (maxY === minY ? 0.5 : (value - minY) / (maxY - minY))) * plotHeight;
+
+  context.fillStyle = "#f9fbfb";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.strokeStyle = "#dce6e7";
+  context.fillStyle = "#60777d";
+  context.lineWidth = 1;
+  context.font = "11px DM Sans";
+  context.textAlign = "center";
+  for (let tick = 0; tick <= 5; tick++) {
+    const xValue = minX + (maxX - minX) * tick / 5;
+    const x = xAt(xValue);
+    context.beginPath();
+    context.moveTo(x, padding.top);
+    context.lineTo(x, canvas.height - padding.bottom);
+    context.stroke();
+    context.fillText(xValue.toFixed(mdTimeUnit === "ps" ? 2 : 1), x, canvas.height - padding.bottom + 20);
+  }
+  context.textAlign = "right";
+  for (let tick = 0; tick <= 5; tick++) {
+    const yValue = minY + (maxY - minY) * tick / 5;
+    const y = yAt(yValue);
+    context.beginPath();
+    context.moveTo(padding.left, y);
+    context.lineTo(canvas.width - padding.right, y);
+    context.stroke();
+    context.fillText(yValue.toFixed(3), padding.left - 8, y + 4);
+  }
+
+  context.strokeStyle = "#3f5e66";
+  context.lineWidth = 1.2;
+  context.beginPath();
+  context.moveTo(padding.left, padding.top);
+  context.lineTo(padding.left, canvas.height - padding.bottom);
+  context.lineTo(canvas.width - padding.right, canvas.height - padding.bottom);
+  context.stroke();
+
   context.strokeStyle = "#258e84";
   context.lineWidth = 2;
   context.beginPath();
-  rows.forEach((row, index) => {
-    const x = padding + (maxX === minX ? 0 : (row[xIndex] - minX) / (maxX - minX)) * (canvas.width - 2 * padding);
-    const y = canvas.height - padding - (maxY === minY ? 0.5 : (row[yIndex] - minY) / (maxY - minY)) * (canvas.height - 2 * padding);
+  ys.forEach((value, index) => {
+    const x = xAt(xs[index]);
+    const y = yAt(value);
     if (index === 0) context.moveTo(x, y);
     else context.lineTo(x, y);
   });
   context.stroke();
+
+  const frameCount = Math.max(1, mdFrames.length - 1);
+  const rowIndex = mdEnergyRows.length
+    ? Math.max(0, Math.min(mdEnergyRows.length - 1, Math.round(mdFrameIndex / frameCount * (mdEnergyRows.length - 1))))
+    : 0;
+  if (mdEnergyRows[rowIndex]) {
+    const cursorX = xAt(xs[rowIndex]);
+    const cursorY = yAt(ys[rowIndex]);
+    context.save();
+    context.setLineDash([5, 4]);
+    context.strokeStyle = "#c75b45";
+    context.lineWidth = 1.5;
+    context.beginPath();
+    context.moveTo(cursorX, padding.top);
+    context.lineTo(cursorX, canvas.height - padding.bottom);
+    context.stroke();
+    context.restore();
+    context.fillStyle = "#c75b45";
+    context.beginPath();
+    context.arc(cursorX, cursorY, 4, 0, 2 * Math.PI);
+    context.fill();
+  }
+
   context.fillStyle = "#536d74";
   context.font = "12px DM Sans";
-  context.fillText("Potential energy (eV)", padding, 20);
-  context.fillText("Time (fs)", canvas.width - 90, canvas.height - 10);
+  context.textAlign = "center";
+  context.fillText(`Potential energy (${mdEnergyUnit}${mdShiftEnergyMin ? ", shifted to 0" : ""})`, padding.left + plotWidth / 2, 18);
+  context.save();
+  context.translate(16, padding.top + plotHeight / 2);
+  context.rotate(-Math.PI / 2);
+  context.fillText(`Potential energy (${mdEnergyUnit})`, 0, 0);
+  context.restore();
+  context.fillText(`Time (${mdTimeUnit})`, padding.left + plotWidth / 2, canvas.height - 12);
+}
+
+function drawEnergyCursor() {
+  if (mdEnergyCsv) drawEnergyChart(mdEnergyCsv);
 }
 
 async function showMdRun(runId) {
@@ -675,9 +762,14 @@ async function showMdRun(runId) {
     }
     byId("md-result").hidden = false;
     mdFrames = [];
+    mdRenderMode = "3d";
+    mdRenderStyle = "ball-stick";
+    byId("md-render-mode").value = "3d";
+    byId("md-render-style").value = "ball-stick";
     byId("md-viewer").replaceChildren();
     byId("md-playback-status").textContent = "Trajectory not loaded";
     byId("md-frame-status").textContent = "Frame 0";
+    await loadMdTrajectory(runId);
     byId("load-md-trajectory").onclick = () => loadMdTrajectory(runId);
     byId("download-md-trajectory").onclick = () => {
       window.location.href = `/api/md/runs/${runId}/trajectory`;
@@ -700,6 +792,7 @@ async function showMdFrame(runId, frameIndex) {
   byId("md-frame").value = String(frameIndex);
   byId("md-frame-status").textContent =
     `Frame ${frameIndex} of ${Math.max(0, mdFrames.length - 1)}`;
+  drawEnergyCursor();
   if (mdRenderMode === "3d") {
     await showMdFrame3D(runId, frameIndex, renderToken);
   } else {
@@ -729,27 +822,129 @@ async function showMdFrame3D(runId, frameIndex, renderToken) {
     mdViewer.removeAllModels();
     mdViewer.addModel(sdf, "sdf");
     if (mdRenderStyle === "sphere") {
-      mdViewer.setStyle({}, { sphere: { scale: 0.28, colorscheme: "cyanCarbon" } });
+      mdViewer.setStyle({}, { sphere: { scale: mdBallScale, colorscheme: "cyanCarbon" } });
     } else if (mdRenderStyle === "line") {
       mdViewer.setStyle({}, { line: { colorscheme: "cyanCarbon", linewidth: 1 } });
     } else if (mdRenderStyle === "cross") {
       mdViewer.setStyle({}, { cross: { scale: 0.8, linewidth: 1, colorscheme: "cyanCarbon" } });
     } else if (mdRenderStyle === "ball-stick") {
       mdViewer.setStyle({}, {
-        stick: { radius: 0.12, colorscheme: "cyanCarbon" },
-        sphere: { scale: 0.25, colorscheme: "cyanCarbon" },
+        stick: { radius: mdStickRadius, colorscheme: "cyanCarbon" },
+        sphere: { scale: mdBallScale, colorscheme: "cyanCarbon" },
       });
     } else {
       mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
     }
     mdViewer.zoomTo();
     mdViewer.resize();
+    mdViewer.setClickable({}, true, (atom) => {
+      if (!atom) return;
+      const atomIndex = Number.isInteger(atom.index) ? atom.index : atom.serial;
+      if (!Number.isInteger(atomIndex)) return;
+      const needed = mdMeasurementType === "distance" ? 2 : mdMeasurementType === "angle" ? 3 : 4;
+      if (mdSelectedAtomIndices.length >= needed) mdSelectedAtomIndices = [];
+      if (!mdSelectedAtomIndices.includes(atomIndex)) mdSelectedAtomIndices.push(atomIndex);
+      applyMdMeasurements();
+    });
+    applyMdMeasurements();
     mdViewer.render();
     byId("md-fallback").style.display = "none";
     byId("md-viewer").style.display = "block";
   } catch (error) {
     await showMdFrameSvg(runId, frameIndex);
   }
+}
+
+function mdAtomPosition(model, atomIndex) {
+  const atoms = model.selectedAtoms({}) || [];
+  const atom = atoms.find((item) => item.index === atomIndex || item.serial === atomIndex);
+  return atom ? { x: atom.x, y: atom.y, z: atom.z } : null;
+}
+
+function mdDistance(a, b) {
+  return Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2);
+}
+
+function mdAngle(a, b, c) {
+  const ba = { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+  const bc = { x: c.x - b.x, y: c.y - b.y, z: c.z - b.z };
+  const dot = ba.x * bc.x + ba.y * bc.y + ba.z * bc.z;
+  const norm = Math.sqrt(ba.x ** 2 + ba.y ** 2 + ba.z ** 2) * Math.sqrt(bc.x ** 2 + bc.y ** 2 + bc.z ** 2);
+  return Math.acos(Math.max(-1, Math.min(1, dot / norm))) * 180 / Math.PI;
+}
+
+function mdDihedral(a, b, c, d) {
+  const ab = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
+  const bc = { x: c.x - b.x, y: c.y - b.y, z: c.z - b.z };
+  const cd = { x: d.x - c.x, y: d.y - c.y, z: d.z - c.z };
+  const cross = (u, v) => ({
+    x: u.y * v.z - u.z * v.y,
+    y: u.z * v.x - u.x * v.z,
+    z: u.x * v.y - u.y * v.x,
+  });
+  const dot = (u, v) => u.x * v.x + u.y * v.y + u.z * v.z;
+  const norm = (u) => Math.sqrt(u.x ** 2 + u.y ** 2 + u.z ** 2);
+  const n1 = cross(ab, bc);
+  const n2 = cross(bc, cd);
+  const normalBc = {
+    x: bc.x / norm(bc),
+    y: bc.y / norm(bc),
+    z: bc.z / norm(bc),
+  };
+  const m1 = cross(n1, normalBc);
+  const x = dot(n1, n2);
+  const y = dot(m1, n2);
+  return Math.atan2(y, x) * 180 / Math.PI;
+}
+
+function applyMdMeasurements() {
+  if (!mdViewer) return;
+  if (typeof mdViewer.removeAllShapes === "function") mdViewer.removeAllShapes();
+  const model = mdViewer.getModel();
+  if (!model) {
+    byId("md-measurement-status").textContent =
+      mdMeasurementType === "distance" ? "Select 2 atoms" : mdMeasurementType === "angle" ? "Select 3 atoms" : "Select 4 atoms";
+    return;
+  }
+  const positions = mdSelectedAtomIndices.map((index) => mdAtomPosition(model, index)).filter(Boolean);
+  for (let index = 0; index < positions.length - 1; index++) {
+    mdViewer.addLine({
+      dashed: true,
+      color: "#c75b45",
+      start: positions[index],
+      end: positions[index + 1],
+    });
+  }
+  const needed = mdMeasurementType === "distance" ? 2 : mdMeasurementType === "angle" ? 3 : 4;
+  if (positions.length === needed) {
+    let value;
+    let label;
+    if (needed === 2) {
+      value = mdDistance(positions[0], positions[1]);
+      label = `${value.toFixed(3)} Å`;
+    } else if (needed === 3) {
+      value = mdAngle(positions[0], positions[1], positions[2]);
+      label = `${value.toFixed(2)}°`;
+    } else {
+      value = mdDihedral(positions[0], positions[1], positions[2], positions[3]);
+      label = `${value.toFixed(2)}°`;
+    }
+    const center = positions[Math.floor(positions.length / 2)];
+    mdViewer.addLabel(label, {
+      position: center,
+      fontColor: "#7b2f24",
+      backgroundColor: "#fff4ef",
+      fontSize: 12,
+      borderThickness: 1,
+      borderColor: "#c75b45",
+    });
+    byId("md-measurement-status").textContent =
+      `${mdMeasurementType[0].toUpperCase() + mdMeasurementType.slice(1)}: ${label}`;
+  } else {
+    byId("md-measurement-status").textContent =
+      `${positions.length}/${needed} atoms selected`;
+  }
+  mdViewer.render();
 }
 
 async function showMdFrameSvg(runId, frameIndex) {
@@ -778,6 +973,7 @@ async function loadMdTrajectory(runId) {
     mdFrameSdfs = [];
     const trajectory = await trajectoryResponse.text();
     const energies = await energiesResponse.text();
+    mdEnergyCsv = energies;
     mdFrames = trajectory.split(/\n\$\$\$\$/).filter((frame) => frame.trim());
     if (!mdFrames.length) throw new Error("The trajectory contains no readable frames.");
     const range = byId("md-frame");
@@ -1046,6 +1242,40 @@ byId("md-render-mode").addEventListener("change", (event) => {
 byId("md-render-style").addEventListener("change", (event) => {
   mdRenderStyle = event.target.value;
   if (selectedMdRunId && mdRenderMode === "3d") showMdFrame(selectedMdRunId, mdFrameIndex);
+});
+byId("md-ball-scale").addEventListener("input", (event) => {
+  mdBallScale = Number(event.target.value);
+  if (selectedMdRunId && mdRenderMode === "3d") showMdFrame(selectedMdRunId, mdFrameIndex);
+});
+byId("md-stick-radius").addEventListener("input", (event) => {
+  mdStickRadius = Number(event.target.value);
+  if (selectedMdRunId && mdRenderMode === "3d") showMdFrame(selectedMdRunId, mdFrameIndex);
+});
+byId("md-time-unit").addEventListener("change", (event) => {
+  mdTimeUnit = event.target.value;
+  drawEnergyCursor();
+});
+byId("md-energy-unit").addEventListener("change", (event) => {
+  mdEnergyUnit = event.target.value;
+  drawEnergyCursor();
+});
+byId("md-shift-energy").addEventListener("change", (event) => {
+  mdShiftEnergyMin = event.target.checked;
+  drawEnergyCursor();
+});
+byId("md-measurement-type").addEventListener("change", (event) => {
+  mdMeasurementType = event.target.value;
+  mdSelectedAtomIndices = [];
+  if (typeof mdViewer?.removeAllShapes === "function") mdViewer.removeAllShapes();
+  byId("md-measurement-status").textContent =
+    mdMeasurementType === "distance" ? "Select 2 atoms" : mdMeasurementType === "angle" ? "Select 3 atoms" : "Select 4 atoms";
+  if (mdViewer) mdViewer.render();
+});
+byId("md-clear-measurement").addEventListener("click", () => {
+  mdSelectedAtomIndices = [];
+  if (typeof mdViewer?.removeAllShapes === "function") mdViewer.removeAllShapes();
+  byId("md-measurement-status").textContent = "Select atoms in the 3D viewer";
+  if (mdViewer) mdViewer.render();
 });
 byId("compounds").addEventListener("input", markProjectDirty);
 byId("compound-file").addEventListener("change", importCompounds);

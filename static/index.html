@@ -123,21 +123,54 @@
           <div class="md-render-controls">
             <label>Display
               <select id="md-render-mode">
-                <option value="svg" selected>2D SVG fallback</option>
-                <option value="3d">Interactive 3D</option>
+                <option value="svg">2D SVG fallback</option>
+                <option value="3d" selected>Interactive 3D</option>
               </select>
             </label>
             <label>3D style
               <select id="md-render-style">
-                <option value="stick" selected>Stick</option>
+                <option value="stick">Stick</option>
                 <option value="sphere">Sphere</option>
                 <option value="line">Line</option>
                 <option value="cross">Cross</option>
-                <option value="ball-stick">Ball and Stick</option>
+                <option value="ball-stick" selected>Ball and Stick</option>
               </select>
             </label>
+            <label>Ball scale
+              <input id="md-ball-scale" type="range" min="0.10" max="0.60" step="0.01" value="0.25">
+            </label>
+            <label>Stick radius
+              <input id="md-stick-radius" type="range" min="0.04" max="0.30" step="0.01" value="0.12">
+            </label>
+          </div>
+          <div class="md-chart-controls">
+            <label>Time unit
+              <select id="md-time-unit">
+                <option value="fs" selected>fs</option>
+                <option value="ps">ps</option>
+              </select>
+            </label>
+            <label>Energy unit
+              <select id="md-energy-unit">
+                <option value="eV" selected>eV</option>
+                <option value="kcal/mol">kcal/mol</option>
+                <option value="kJ/mol">kJ/mol</option>
+              </select>
+            </label>
+            <label class="checkbox"><input id="md-shift-energy" type="checkbox"> Shift minimum to zero</label>
           </div>
           <canvas id="md-energy-chart" width="900" height="260"></canvas>
+          <div class="md-measurement-controls">
+            <label>Measurement
+              <select id="md-measurement-type">
+                <option value="distance" selected>Distance (2 atoms)</option>
+                <option value="angle">Angle (3 atoms)</option>
+                <option value="dihedral">Dihedral (4 atoms)</option>
+              </select>
+            </label>
+            <button id="md-clear-measurement" class="secondary-button" type="button">Clear selection</button>
+            <span id="md-measurement-status">Select atoms in the 3D viewer</span>
+          </div>
           <details class="disclosure"><summary>MD provenance and limitations</summary><dl id="md-provenance" class="result-metadata"></dl><ul id="md-limitations" class="result-limitations"></ul></details>
           <div class="batch-export-actions"><button id="download-md-trajectory" class="secondary-button" type="button">↓ Trajectory SDF</button><button id="download-md-final" class="secondary-button" type="button">↓ Final SDF</button><button id="download-md-energies" class="secondary-button" type="button">↓ Energies CSV</button><button id="download-md-json" class="secondary-button" type="button">↓ Run JSON</button></div>
         </div>
