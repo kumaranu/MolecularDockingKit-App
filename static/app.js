@@ -36,6 +36,9 @@ let mdStickRadius = 0.12;
 let mdEnergyCsv = "";
 let mdMeasurementValues = [];
 let mdAtomClickFlag = false;
+let mdShowAtomLabels = false;
+let mdMeasurementSeries = [];
+let mdMeasurementSeriesCounter = 0;
 
 async function requestJson(url, options) {
   const response = await fetch(url, options);
@@ -873,6 +876,15 @@ function mdAtomPosition(model, atomIndex) {
   return atom ? { x: atom.x, y: atom.y, z: atom.z } : null;
 }
 
+function mdAtomDetails(model, atomIndex) {
+  const atoms = model.selectedAtoms({}) || [];
+  return atoms.find((item) =>
+    item.index === atomIndex ||
+    item.serial === atomIndex ||
+    item.serial === atomIndex + 1
+  ) || null;
+}
+
 function mdDistance(a, b) {
   return Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2);
 }
@@ -932,10 +944,64 @@ function mdParseSdfPositions(sdf) {
   return [];
 }
 
-function mdMeasurementValueForPositions(positions) {
+function mdMeasurementLabel(type, indices) {
+  const atomNames = indices.map((index) => {
+    const model = mdViewer?.getModel();
+    const atom = model ? mdAtomDetails(model, index) : null;
+    const element = atom?.elem || "Atom";
+    return `${element}${index + 1}`;
+  });
+  if (type === "distance") return `${atomNames[0]}–${atomNames[1]} distance`;
+  if (type === "angle") return `${atomNames.join("–")} angle`;
+  return `${atomNames.join("–")} dihedral`;
+}
+
+function mdMeasurementUnit(type) {
+  return type === "distance" ? "Å" : "deg";
+}
+
+function mdSeriesValues(series) {
+  return mdFrames.map((frame) => {
+    const positions = mdParseSdfPositions(frame);
+    return mdMeasurementValueForPositions(positions, series.type, series.indices);
+  }).filter((value) => value !== null);
+}
+
+function addMdMeasurementSeries(announce = true) {
   const needed = mdMeasurementType === "distance" ? 2 : mdMeasurementType === "angle" ? 3 : 4;
+  if (mdSelectedAtomIndices.length !== needed) {
+    byId("md-measurement-status").textContent =
+      `Complete the ${mdMeasurementType} selection before adding it`;
+    return;
+  }
+  const indices = [...mdSelectedAtomIndices];
+  const key = `${mdMeasurementType}:${indices.join("-")}`;
+  if (mdMeasurementSeries.some((series) => series.key === key)) {
+    drawMeasurementChart();
+    return;
+  }
+  const palette = ["#c75b45", "#258e84", "#7768ae", "#cf8c30", "#4f7cac", "#aa5574"];
+  const series = {
+    key,
+    type: mdMeasurementType,
+    indices,
+    label: mdMeasurementLabel(mdMeasurementType, indices),
+    unit: mdMeasurementUnit(mdMeasurementType),
+    color: palette[mdMeasurementSeriesCounter % palette.length],
+  };
+  mdMeasurementSeriesCounter++;
+  mdMeasurementSeries.push(series);
+  drawMeasurementChart();
+  if (announce) {
+    byId("md-measurement-status").textContent =
+      `${series.label} added to plot`;
+  }
+}
+
+function mdMeasurementValueForPositions(positions, type = mdMeasurementType, indices = mdSelectedAtomIndices) {
+  const needed = type === "distance" ? 2 : type === "angle" ? 3 : 4;
   if (positions.length < needed) return null;
-  const selected = mdSelectedAtomIndices.map((index) => positions[index]).filter(Boolean);
+  const selected = indices.map((index) => positions[index]).filter(Boolean);
   if (selected.length !== needed) return null;
   if (needed === 2) return mdDistance(selected[0], selected[1]);
   if (needed === 3) return mdAngle(selected[0], selected[1], selected[2]);
@@ -947,8 +1013,7 @@ function drawMeasurementChart() {
   if (!canvas) return;
   const context = canvas.getContext("2d");
   context.clearRect(0, 0, canvas.width, canvas.height);
-  const needed = mdMeasurementType === "distance" ? 2 : mdMeasurementType === "angle" ? 3 : 4;
-  if (!mdSelectedAtomIndices.length || mdSelectedAtomIndices.length !== needed) {
+  if (!mdMeasurementSeries.length) {
     context.fillStyle = "#60777d";
     context.font = "12px DM Sans";
     context.textAlign = "center";
@@ -956,21 +1021,22 @@ function drawMeasurementChart() {
     mdMeasurementValues = [];
     return;
   }
-  mdMeasurementValues = mdFrames.map((frame) => {
-    const positions = mdParseSdfPositions(frame);
-    return mdMeasurementValueForPositions(positions);
-  }).filter((value) => value !== null);
-  if (!mdMeasurementValues.length) return;
+
+  const prepared = mdMeasurementSeries.map((series) => ({
+    ...series,
+    values: mdSeriesValues(series),
+  })).filter((series) => series.values.length);
+  if (!prepared.length) return;
   const timeScale = mdTimeUnit === "ps" ? 0.001 : 1;
-  const xs = mdMeasurementValues.map((_, index) => {
+  const xs = prepared[0].values.map((_, index) => {
     const energyRow = mdEnergyRows[index];
     return energyRow ? energyRow[0] * timeScale : index * timeScale;
   });
-  const ys = mdMeasurementValues;
   const minX = 0;
   const maxX = Math.max(...xs);
-  const minY = Math.min(...ys);
-  const maxY = Math.max(...ys);
+  const allValues = prepared.flatMap((series) => series.values);
+  const minY = Math.min(...allValues);
+  const maxY = Math.max(...allValues);
   const padding = { left: 72, right: 28, top: 28, bottom: 52 };
   const plotWidth = canvas.width - padding.left - padding.right;
   const plotHeight = canvas.height - padding.top - padding.bottom;
@@ -1001,7 +1067,7 @@ function drawMeasurementChart() {
     context.moveTo(padding.left, y);
     context.lineTo(canvas.width - padding.right, y);
     context.stroke();
-    context.fillText(yValue.toFixed(needed === 2 ? 2 : 1), padding.left - 8, y + 4);
+    context.fillText(yValue.toFixed(2), padding.left - 8, y + 4);
   }
 
   context.strokeStyle = "#3f5e66";
@@ -1012,18 +1078,20 @@ function drawMeasurementChart() {
   context.lineTo(canvas.width - padding.right, canvas.height - padding.bottom);
   context.stroke();
 
-  context.strokeStyle = "#c75b45";
-  context.lineWidth = 2;
-  context.beginPath();
-  ys.forEach((value, index) => {
-    const x = xAt(xs[index]);
-    const y = yAt(value);
-    if (index === 0) context.moveTo(x, y);
-    else context.lineTo(x, y);
+  prepared.forEach((series) => {
+    context.strokeStyle = series.color;
+    context.lineWidth = 2;
+    context.beginPath();
+    series.values.forEach((value, index) => {
+      const x = xAt(xs[index]);
+      const y = yAt(value);
+      if (index === 0) context.moveTo(x, y);
+      else context.lineTo(x, y);
+    });
+    context.stroke();
   });
-  context.stroke();
 
-  const cursorIndex = Math.max(0, Math.min(ys.length - 1, mdFrameIndex));
+  const cursorIndex = Math.max(0, Math.min(mdFrameIndex, xs.length - 1));
   const cursorX = xAt(xs[cursorIndex]);
   context.save();
   context.setLineDash([5, 4]);
@@ -1033,16 +1101,33 @@ function drawMeasurementChart() {
   context.lineTo(cursorX, canvas.height - padding.bottom);
   context.stroke();
   context.restore();
-  context.fillStyle = "#258e84";
-  context.beginPath();
-  context.arc(cursorX, yAt(ys[cursorIndex]), 4, 0, 2 * Math.PI);
-  context.fill();
+  prepared.forEach((series) => {
+    if (!series.values[cursorIndex]) return;
+    context.fillStyle = series.color;
+    context.beginPath();
+    context.arc(cursorX, yAt(series.values[cursorIndex]), 3.5, 0, 2 * Math.PI);
+    context.fill();
+  });
 
-  const label = needed === 2 ? "Distance (Å)" : needed === 3 ? "Angle (degrees)" : "Dihedral (degrees)";
+  const legendX = canvas.width - padding.right - 240;
+  prepared.forEach((series, index) => {
+    const y = padding.top + 16 + index * 18;
+    context.strokeStyle = series.color;
+    context.lineWidth = 3;
+    context.beginPath();
+    context.moveTo(legendX, y);
+    context.lineTo(legendX + 18, y);
+    context.stroke();
+    context.fillStyle = "#536d74";
+    context.font = "11px DM Sans";
+    context.textAlign = "left";
+    context.fillText(`${series.label} (${series.unit})`, legendX + 24, y + 4);
+  });
+
   context.fillStyle = "#536d74";
   context.font = "12px DM Sans";
   context.textAlign = "center";
-  context.fillText(label, padding.left + plotWidth / 2, 18);
+  context.fillText("Measurement values (mixed units)", padding.left + plotWidth / 2, 18);
   context.fillText(`Time (${mdTimeUnit})`, padding.left + plotWidth / 2, canvas.height - 12);
 }
 
@@ -1063,6 +1148,22 @@ function applyMdMeasurements() {
       radius: Math.max(mdBallScale * 1.25, 0.28),
       color: "#ffb000",
       alpha: 0.95,
+    });
+  }
+  if (mdShowAtomLabels) {
+    mdSelectedAtomIndices.forEach((atomIndex) => {
+      const atom = mdAtomDetails(model, atomIndex);
+      const position = mdAtomPosition(model, atomIndex);
+      if (!atom || !position) return;
+      const element = atom.elem || "X";
+      mdViewer.addLabel(`${element}${atomIndex + 1}`, {
+        position,
+        fontColor: "#172a30",
+        backgroundColor: "#ffffff",
+        fontSize: 11,
+        borderThickness: 0,
+        inFront: true,
+      });
     });
   }
   for (let index = 0; index < positions.length - 1; index++) {
@@ -1098,6 +1199,7 @@ function applyMdMeasurements() {
     });
     byId("md-measurement-status").textContent =
       `${mdMeasurementType[0].toUpperCase() + mdMeasurementType.slice(1)}: ${label}`;
+    addMdMeasurementSeries(false);
   } else {
     byId("md-measurement-status").textContent =
       `${positions.length}/${needed} atoms selected`;
@@ -1453,6 +1555,18 @@ byId("md-measurement-type").addEventListener("change", (event) => {
 });
 byId("md-clear-measurement").addEventListener("click", () => {
   clearMdMeasurements();
+});
+byId("md-show-atom-labels").addEventListener("change", (event) => {
+  mdShowAtomLabels = event.target.checked;
+  if (selectedMdRunId && mdRenderMode === "3d") showMdFrame(selectedMdRunId, mdFrameIndex);
+});
+byId("md-add-measurement-series").addEventListener("click", () => {
+  addMdMeasurementSeries(true);
+});
+byId("md-clear-measurement-series").addEventListener("click", () => {
+  mdMeasurementSeries = [];
+  mdMeasurementSeriesCounter = 0;
+  drawMeasurementChart();
 });
 
 document.addEventListener("pointerdown", (event) => {

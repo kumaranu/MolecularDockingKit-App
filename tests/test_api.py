@@ -198,6 +198,10 @@ def test_md_app_3d_playback_uses_loaded_frames():
     assert "clearMdMeasurements" in app_js
     assert "mdViewer.addSphere(" in app_js
     assert 'color: "#ffb000"' in app_js
+    assert 'id="md-show-atom-labels"' in index_html
+    assert 'id="md-add-measurement-series"' in index_html
+    assert 'id="md-clear-measurement-series"' in index_html
+    assert "mdMeasurementSeries" in app_js
     style_css = (Path(__file__).resolve().parents[1] / "static" / "style.css").read_text(
         encoding="utf-8"
     )
