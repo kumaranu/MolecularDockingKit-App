@@ -259,6 +259,16 @@ def test_batch_validation_is_atomic(monkeypatch, tmp_path):
     assert client.post("/api/projects/missing/docking/jobs", json={"compounds": [good]}).status_code == 404
 
 
+def test_md_viewer_uses_explicit_frames_and_ready_status():
+    html = client.get("/static/index.html").text
+    script = client.get("/static/app.js").text
+    assert 'id="md-play"' in html
+    assert 'id="md-pause"' in html
+    assert 'id="md-frame"' in html
+    assert 'mdViewer.removeAllModels()' in script
+    assert 'Ready ·' in script
+
+
 def test_local_deploy_health_check_accepts_account_required_api():
     from pathlib import Path
 

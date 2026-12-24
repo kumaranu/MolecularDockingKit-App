@@ -690,10 +690,13 @@ async function showMdRun(runId) {
     byId("md-viewer").replaceChildren();
     if (!window.$3Dmol) throw new Error("3D viewer library could not be loaded.");
     mdViewer = $3Dmol.createViewer(byId("md-viewer"), { backgroundColor: "#f0f5f6" });
-    mdViewer.addModelsAsFrames(trajectory, "sdf");
+    mdViewer.removeAllModels();
+    mdViewer.addModel(mdFrames[0], "sdf");
     mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
     mdViewer.zoomTo();
     mdViewer.render();
+    byId("md-playback-status").textContent =
+      `Ready · ${mdFrames.length} trajectory frame(s)`;
     drawEnergyChart(energies);
     byId("download-md-trajectory").onclick = () => downloadText(trajectory, `md-${runId}-trajectory.sdf`, "chemical/x-mdl-sdfile");
     byId("download-md-final").onclick = () => {
@@ -911,16 +914,35 @@ byId("dock").addEventListener("click", runDocking);
 byId("run-md").addEventListener("click", runMD);
 byId("refresh-md").addEventListener("click", refreshMdRuns);
 byId("md-play").addEventListener("click", () => {
-  if (mdViewer) mdViewer.animate({ loop: "backAndForth", interval: 200 });
+  if (!mdViewer || !mdFrames.length) return;
+  if (mdPlaying) clearInterval(mdPlaying);
+  byId("md-playback-status").textContent = "Playing";
+  mdPlaying = setInterval(() => {
+    mdFrameIndex = mdFrameIndex >= mdFrames.length - 1 ? 0 : mdFrameIndex + 1;
+    byId("md-frame").value = String(mdFrameIndex);
+    byId("md-frame-status").textContent =
+      `Frame ${mdFrameIndex} of ${mdFrames.length - 1}`;
+    mdViewer.removeAllModels();
+    mdViewer.addModel(mdFrames[mdFrameIndex], "sdf");
+    mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
+    mdViewer.zoomTo();
+    mdViewer.render();
+  }, 200);
 });
 byId("md-pause").addEventListener("click", () => {
-  if (mdViewer) mdViewer.pauseAnimate();
+  if (mdPlaying) clearInterval(mdPlaying);
+  mdPlaying = null;
+  byId("md-playback-status").textContent =
+    `Paused · frame ${mdFrameIndex} of ${Math.max(0, mdFrames.length - 1)}`;
 });
 byId("md-frame").addEventListener("input", (event) => {
   mdFrameIndex = Number(event.target.value);
   byId("md-frame-status").textContent = `Frame ${mdFrameIndex} of ${Math.max(0, mdFrames.length - 1)}`;
   if (mdViewer) {
-    if (typeof mdViewer.setFrame === "function") mdViewer.setFrame(mdFrameIndex);
+    mdViewer.removeAllModels();
+    mdViewer.addModel(mdFrames[mdFrameIndex], "sdf");
+    mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
+    mdViewer.zoomTo();
     mdViewer.render();
   }
 });
