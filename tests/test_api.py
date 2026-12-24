@@ -166,6 +166,22 @@ def test_standalone_md_3d_viewer_contains_all_styles(tmp_path):
     assert "frameStyle()" in report
 
 
+def test_verify_md_notebook_adds_repository_root_to_path():
+    notebook = json.loads(
+        (Path(__file__).resolve().parents[1] / "notebooks" / "verify_md_3d.ipynb").read_text(
+            encoding="utf-8"
+        )
+    )
+    source = "\n".join(
+        "".join(cell["source"])
+        for cell in notebook["cells"]
+        if cell["cell_type"] == "code"
+    )
+    assert "repo_root" in source
+    assert "sys.path" in source
+    assert "from scripts.verify_md_3d import" in source
+
+
 def test_md_frame_svg_endpoint_renders(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
