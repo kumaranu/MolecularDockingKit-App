@@ -838,19 +838,15 @@ async function showMdFrame3D(runId, frameIndex, renderToken) {
     } else {
       mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
     }
-    if (mdSelectedAtomIndices.length) {
-      mdViewer.setStyle(
-        { index: mdSelectedAtomIndices },
-        {
-          sphere: { scale: Math.max(mdBallScale * 1.55, 0.32), color: "#ffb000" },
-        },
-      );
-    }
     mdViewer.zoomTo();
     mdViewer.resize();
     mdViewer.setClickable({}, true, (atom) => {
       if (!atom) return;
-      const atomIndex = Number.isInteger(atom.index) ? atom.index : atom.serial;
+      const atomIndex = Number.isInteger(atom.index)
+        ? atom.index
+        : Number.isInteger(atom.serial)
+          ? atom.serial - 1
+          : null;
       if (!Number.isInteger(atomIndex)) return;
       mdAtomClickFlag = true;
       const needed = mdMeasurementType === "distance" ? 2 : mdMeasurementType === "angle" ? 3 : 4;
@@ -869,7 +865,11 @@ async function showMdFrame3D(runId, frameIndex, renderToken) {
 
 function mdAtomPosition(model, atomIndex) {
   const atoms = model.selectedAtoms({}) || [];
-  const atom = atoms.find((item) => item.index === atomIndex || item.serial === atomIndex);
+  const atom = atoms.find((item) =>
+    item.index === atomIndex ||
+    item.serial === atomIndex ||
+    item.serial === atomIndex + 1
+  );
   return atom ? { x: atom.x, y: atom.y, z: atom.z } : null;
 }
 
@@ -1049,6 +1049,7 @@ function drawMeasurementChart() {
 function applyMdMeasurements() {
   if (!mdViewer) return;
   if (typeof mdViewer.removeAllShapes === "function") mdViewer.removeAllShapes();
+  if (typeof mdViewer.removeAllLabels === "function") mdViewer.removeAllLabels();
   const model = mdViewer.getModel();
   if (!model) {
     byId("md-measurement-status").textContent =
@@ -1056,6 +1057,14 @@ function applyMdMeasurements() {
     return;
   }
   const positions = mdSelectedAtomIndices.map((index) => mdAtomPosition(model, index)).filter(Boolean);
+  for (const position of positions) {
+    mdViewer.addSphere({
+      center: position,
+      radius: Math.max(mdBallScale * 1.25, 0.28),
+      color: "#ffb000",
+      alpha: 0.95,
+    });
+  }
   for (let index = 0; index < positions.length - 1; index++) {
     mdViewer.addLine({
       dashed: true,
@@ -1093,12 +1102,6 @@ function applyMdMeasurements() {
     byId("md-measurement-status").textContent =
       `${positions.length}/${needed} atoms selected`;
   }
-  if (mdSelectedAtomIndices.length) {
-    mdViewer.setStyle(
-      { index: mdSelectedAtomIndices },
-      { sphere: { scale: Math.max(mdBallScale * 1.55, 0.32), color: "#ffb000" } },
-    );
-  }
   mdViewer.render();
   drawMeasurementChart();
 }
@@ -1112,6 +1115,7 @@ async function clearMdMeasurements() {
   mdSelectedAtomIndices = [];
   mdMeasurementValues = [];
   if (typeof mdViewer?.removeAllShapes === "function") mdViewer.removeAllShapes();
+  if (typeof mdViewer?.removeAllLabels === "function") mdViewer.removeAllLabels();
   byId("md-measurement-status").textContent =
     mdMeasurementType === "distance" ? "Select 2 atoms" : mdMeasurementType === "angle" ? "Select 3 atoms" : "Select 4 atoms";
   drawMeasurementChart();
@@ -1451,15 +1455,6 @@ byId("md-clear-measurement").addEventListener("click", () => {
   clearMdMeasurements();
 });
 
-const mdViewerElement = byId("md-viewer");
-if (mdViewerElement) {
-  mdViewerElement.addEventListener("pointerdown", () => {
-    mdAtomClickFlag = false;
-    window.setTimeout(() => {
-      if (!mdAtomClickFlag && mdSelectedAtomIndices.length) clearMdMeasurements();
-    }, 20);
-  });
-}
 document.addEventListener("pointerdown", (event) => {
   const viewerElement = byId("md-viewer");
   if (viewerElement && viewerElement.contains(event.target)) return;
