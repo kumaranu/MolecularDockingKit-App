@@ -6,10 +6,10 @@
   <meta name="referrer" content="same-origin">
   <meta name="theme-color" content="#111b29">
   <title>Molecular Investigation | Research demo</title>
-  <link rel="stylesheet" href="/static/style.css?v=account-2">
-  <script defer src="https://3dmol.csb.pitt.edu/build/3Dmol-min.js"></script>
+  <link rel="stylesheet" href="/static/style.css?v=md-3d-1">
+  <script defer src="https://cdn.jsdelivr.net/npm/3dmol@2.5.2/build/3Dmol-min.js"></script>
   <script defer src="/static/comparison-details.js?v=1"></script>
-  <script defer src="/static/app.js?v=admet-1"></script>
+  <script defer src="/static/app.js?v=md-3d-1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -112,14 +112,69 @@
         <div id="md-viewer-status" role="status"></div>
         <div id="md-result" hidden>
           <p id="md-summary" class="target-intro"></p>
-          <div class="viewer-wrap docking-viewer"><div id="md-viewer" aria-label="Animated molecular dynamics trajectory"></div><div id="md-playback-status" class="viewer-status">Loading trajectory…</div></div>
+          <div class="viewer-wrap docking-viewer"><div id="md-viewer" aria-label="Animated molecular dynamics trajectory"></div><div id="md-fallback" aria-label="Trajectory frame fallback"></div><div id="md-playback-status" class="viewer-status">Trajectory not loaded</div></div>
           <div class="md-playback">
+            <button id="load-md-trajectory" class="secondary-button" type="button">Load trajectory</button>
             <button id="md-play" class="secondary-button" type="button">Play</button>
             <button id="md-pause" class="secondary-button" type="button">Pause</button>
             <input id="md-frame" type="range" min="0" max="0" value="0">
             <span id="md-frame-status">Frame 0</span>
           </div>
+          <div class="md-render-controls">
+            <label>Display
+              <select id="md-render-mode">
+                <option value="svg">2D SVG fallback</option>
+                <option value="3d" selected>Interactive 3D</option>
+              </select>
+            </label>
+            <label>3D style
+              <select id="md-render-style">
+                <option value="stick">Stick</option>
+                <option value="sphere">Sphere</option>
+                <option value="line">Line</option>
+                <option value="cross">Cross</option>
+                <option value="ball-stick" selected>Ball and Stick</option>
+              </select>
+            </label>
+            <label>Ball scale
+              <input id="md-ball-scale" type="range" min="0.10" max="0.60" step="0.01" value="0.25">
+            </label>
+            <label>Stick radius
+              <input id="md-stick-radius" type="range" min="0.04" max="0.30" step="0.01" value="0.12">
+            </label>
+          </div>
+          <div class="md-chart-controls">
+            <label>Time unit
+              <select id="md-time-unit">
+                <option value="fs" selected>fs</option>
+                <option value="ps">ps</option>
+              </select>
+            </label>
+            <label>Energy unit
+              <select id="md-energy-unit">
+                <option value="eV" selected>eV</option>
+                <option value="kcal/mol">kcal/mol</option>
+                <option value="kJ/mol">kJ/mol</option>
+              </select>
+            </label>
+            <label class="checkbox"><input id="md-shift-energy" type="checkbox"> Shift minimum to zero</label>
+          </div>
           <canvas id="md-energy-chart" width="900" height="260"></canvas>
+          <canvas id="md-measurement-chart" width="900" height="260"></canvas>
+          <div class="md-measurement-controls">
+            <label>Measurement
+              <select id="md-measurement-type">
+                <option value="distance" selected>Distance (2 atoms)</option>
+                <option value="angle">Angle (3 atoms)</option>
+                <option value="dihedral">Dihedral (4 atoms)</option>
+              </select>
+            </label>
+            <button id="md-clear-measurement" class="secondary-button" type="button">Clear selection</button>
+            <span id="md-measurement-status">Select atoms in the 3D viewer</span>
+            <label class="checkbox"><input id="md-show-atom-labels" type="checkbox"> Show unique atom labels</label>
+            <button id="md-add-measurement-series" class="secondary-button" type="button">Add property to plot</button>
+            <button id="md-clear-measurement-series" class="secondary-button" type="button">Clear plot properties</button>
+          </div>
           <details class="disclosure"><summary>MD provenance and limitations</summary><dl id="md-provenance" class="result-metadata"></dl><ul id="md-limitations" class="result-limitations"></ul></details>
           <div class="batch-export-actions"><button id="download-md-trajectory" class="secondary-button" type="button">↓ Trajectory SDF</button><button id="download-md-final" class="secondary-button" type="button">↓ Final SDF</button><button id="download-md-energies" class="secondary-button" type="button">↓ Energies CSV</button><button id="download-md-json" class="secondary-button" type="button">↓ Run JSON</button></div>
         </div>

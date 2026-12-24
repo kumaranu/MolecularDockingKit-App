@@ -548,12 +548,41 @@ def list_md_runs(project_id: str) -> list[dict]:
     for row in rows:
         run = dict(row)
         run["config"] = json.loads(run["config"])
-        run["result"] = json.loads(run["result"]) if run["result"] else None
+        result = json.loads(run["result"]) if run["result"] else None
+        if result is not None:
+            result = {
+                key: value
+                for key, value in result.items()
+                if key not in {"trajectory_sdf", "final_sdf", "energies_csv"}
+            }
+        run["result"] = result
         runs.append(run)
     return runs
 
 
 def get_md_run(run_id: str) -> dict | None:
+    with closing(connect()) as db:
+        row = db.execute("SELECT * FROM md_runs WHERE id = ?", (run_id,)).fetchone()
+    if row is None:
+        return None
+    run = dict(row)
+    run["config"] = json.loads(run["config"])
+    result = json.loads(run["result"]) if run["result"] else None
+    if result is not None:
+        result = {
+            key: value
+            for key, value in result.items()
+            if key not in {
+                "trajectory_sdf",
+                "final_sdf",
+                "energies_csv",
+            }
+        }
+    run["result"] = result
+    return run
+
+
+def get_md_run_full(run_id: str) -> dict | None:
     with closing(connect()) as db:
         row = db.execute("SELECT * FROM md_runs WHERE id = ?", (run_id,)).fetchone()
     if row is None:

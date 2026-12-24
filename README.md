@@ -250,6 +250,19 @@ solvent, a protein, periodic boundaries, or binding-free-energy calculations.
 Its results are not validated research decisions and can fail for unsupported
 chemistry.
 
+To test 3D rendering independently of the app, generate a standalone HTML
+viewer and open it in a browser:
+
+```bash
+python scripts/verify_md_3d.py --smiles CCO --steps 20 \
+  --sample-interval 2 --seed 42 --open \
+  --output benchmarks/md-3d-verify
+```
+
+The viewer exposes Stick, Sphere, Line, Cross, and Ball-and-Stick styles. It
+does not use app authentication or the app worker. Open
+`notebooks/verify_md_3d.ipynb` for the notebook variant.
+
 Optional ADMET-AI predictions run locally with pretrained ADMET-AI models, not
 ChemDiscoveryML-trained weights. Install on Python 3.11 or 3.12 with
 `python -m pip install -e '.[admet]'`, then start the app with

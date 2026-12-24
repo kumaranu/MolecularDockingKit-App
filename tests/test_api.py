@@ -1,6 +1,7 @@
 import json
 import math
 import sqlite3
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -147,6 +148,138 @@ def test_docking_status_reports_configured_resource_limits(monkeypatch):
     assert data["account_storage_limit_bytes"] == "102400"
 
 
+def test_standalone_md_3d_viewer_contains_all_styles(tmp_path):
+    from scripts.verify_md_3d import html_report
+
+    frames = [
+        "ethanol\n RDKit          3D\n\n  3  2  0  0  0  0  0  0  0  0999 V2000\n"
+        "    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+        "    1.2000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+        "    2.0000    0.5000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n"
+        "  1  2  1  0  0  0\n"
+        "  2  3  1  0  0  0\n"
+        "M  END\n$$$$\n",
+    ]
+    report = html_report(frames, "test")
+    for style in ("Stick", "Sphere", "Line", "Cross", "Ball and Stick"):
+        assert style in report
+    assert "const frames =" in report
+    assert "frameStyle()" in report
+    assert "}, 500);" in report
+    assert "Playing" in report
+
+
+def test_md_app_3d_playback_uses_loaded_frames():
+    app_js = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(
+        encoding="utf-8"
+    )
+    index_html = (Path(__file__).resolve().parents[1] / "static" / "index.html").read_text(
+        encoding="utf-8"
+    )
+    assert "mdFrameSdfs[frameIndex]" in app_js
+    assert "/frame/${frameIndex}/sdf" in app_js
+    assert "}, 500);" in app_js
+    assert "Playing · frame" in app_js
+    assert "ball-stick" in app_js
+    assert "Cross" in index_html
+    assert "Ball and Stick" in index_html
+    assert 'id="md-time-unit"' in index_html
+    assert 'id="md-energy-unit"' in index_html
+    assert 'id="md-shift-energy"' in index_html
+    assert 'id="md-ball-scale"' in index_html
+    assert 'id="md-stick-radius"' in index_html
+    assert 'id="md-measurement-type"' in index_html
+    assert "mdDihedral(" in app_js
+    assert "mdDistance(" in app_js
+    assert "mdAngle(" in app_js
+    assert "await loadMdTrajectory(runId)" in app_js
+    assert 'id="md-measurement-chart"' in index_html
+    assert "drawMeasurementChart" in app_js
+    assert "clearMdMeasurements" in app_js
+    assert "mdViewer.addSphere(" in app_js
+    assert 'color: "#ffb000"' in app_js
+    assert 'id="md-show-atom-labels"' in index_html
+    assert 'id="md-add-measurement-series"' in index_html
+    assert 'id="md-clear-measurement-series"' in index_html
+    assert "mdMeasurementSeries" in app_js
+    assert "model.selectedAtoms({}).forEach" in app_js
+    assert "mdShowAtomLabels" in app_js
+    style_css = (Path(__file__).resolve().parents[1] / "static" / "style.css").read_text(
+        encoding="utf-8"
+    )
+    assert "#md-viewer{position:absolute;inset:0}" in style_css
+
+
+def test_verify_md_notebook_adds_repository_root_to_path():
+    notebook = json.loads(
+        (Path(__file__).resolve().parents[1] / "notebooks" / "verify_md_3d.ipynb").read_text(
+            encoding="utf-8"
+        )
+    )
+    source = "\n".join(
+        "".join(cell["source"])
+        for cell in notebook["cells"]
+        if cell["cell_type"] == "code"
+    )
+    assert "repo_root" in source
+    assert "sys.path" in source
+    assert "from scripts.verify_md_3d import" in source
+    assert "ThreadingHTTPServer" in source
+    assert "IFrame(viewer_url" in source
+
+
+def test_md_frame_svg_endpoint_renders(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    project = jobs.create_project("MD SVG", "3sxr")["id"]
+    run_id = jobs.create_md_run(
+        project,
+        "ethanol",
+        "CCO",
+        {
+            "steps": 2,
+            "timestep_fs": 0.5,
+            "temperature_k": 300,
+            "friction_per_fs": 0.01,
+            "sample_interval": 1,
+            "seed": 42,
+        },
+    )
+    trajectory_sdf = (
+        "ethanol\n"
+        " RDKit          3D\n\n"
+        "  3  2  0  0  0  0  0  0  0  0999 V2000\n"
+        "    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+        "    1.2000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+        "    2.0000    0.5000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n"
+        "  1  2  1  0  0  0\n"
+        "  2  3  1  0  0  0\n"
+        "M  END\n"
+        ">  <FRAME>\n0\n\n"
+        "M  END\n"
+    )
+    jobs.finish_md_run(
+        run_id,
+        result={
+            "trajectory_frames": 1,
+            "trajectory_sdf": trajectory_sdf,
+            "final_sdf": trajectory_sdf,
+            "energies_csv": "step,time_fs,potential_energy_ev\n",
+            "limitations": [],
+        },
+    )
+    response = client.get(f"/api/md/runs/{run_id}/frame/0/svg")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/svg+xml")
+    assert "<svg" in response.text
+    assert "bounds" in response.text.lower() or len(response.text) > 100
+    sdf_response = client.get(f"/api/md/runs/{run_id}/frame/0/sdf")
+    assert sdf_response.status_code == 200
+    assert sdf_response.headers["content-type"].startswith("chemical/x-mdl-sdfile")
+    assert "V2000" in sdf_response.text
+    assert "$$$$" in sdf_response.text
+
+
 def test_md_availability_and_run_history(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
@@ -174,6 +307,10 @@ def test_md_availability_and_run_history(monkeypatch, tmp_path):
     assert runs[0]["id"] == run_id
     assert runs[0]["config"]["steps"] == 10
     assert client.get(f"/api/md/runs/{run_id}").json()["status"] == "queued"
+
+    run = jobs.get_md_run(run_id)
+    assert run is not None
+    assert "trajectory_sdf" not in (run["result"] or {})
 
 
 def test_local_docking_requires_opt_in_and_tracks_job(monkeypatch, tmp_path):
@@ -257,6 +394,27 @@ def test_batch_validation_is_atomic(monkeypatch, tmp_path):
     assert client.post(url, json={"compounds": [good] * 2}).status_code == 202
     assert len(client.get("/api/projects/default/jobs").json()) == 9
     assert client.post("/api/projects/missing/docking/jobs", json={"compounds": [good]}).status_code == 404
+
+
+def test_md_viewer_uses_explicit_frames_and_ready_status():
+    html = client.get("/static/index.html").text
+    script = client.get("/static/app.js").text
+    assert 'id="md-play"' in html
+    assert 'id="md-pause"' in html
+    assert 'id="md-frame"' in html
+    assert 'id="load-md-trajectory"' in html
+    assert 'id="md-render-mode"' in html
+    assert 'id="md-render-style"' in html
+    assert 'id="md-energy-chart"' in html
+    assert 'id="md-measurement-type"' in html
+    assert 'mdViewer.removeAllModels()' in script
+    assert 'showMdFrameSvg' in script
+    assert '/frame/${frameIndex}/svg' in script
+    assert 'Trajectory not loaded' in script
+    assert 'async function loadMdTrajectory' in script
+    assert 'await showMdFrameSvg(runId, frameIndex)' in script
+    assert 'async function showMdFrameSvg' in script
+    assert '/frame/${frameIndex}/svg' in script
 
 
 def test_local_deploy_health_check_accepts_account_required_api():

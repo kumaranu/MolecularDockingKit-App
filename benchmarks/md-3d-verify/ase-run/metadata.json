@@ -1,0 +1,15 @@
+{
+  "workflow": "isolated-molecule Langevin MD",
+  "force_field": "MMFF94",
+  "config": {
+    "steps": 20,
+    "timestep_fs": 0.5,
+    "temperature_k": 300.0,
+    "friction_per_fs": 0.01,
+    "sample_interval": 2,
+    "seed": 42
+  },
+  "rdkit_version": "2026.09.3",
+  "ase_version": "3.30.0",
+  "numpy_version": "1.26.4"
+}
