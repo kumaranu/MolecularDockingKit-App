@@ -258,6 +258,29 @@ def md_frame_svg(run_id: str, frame_index: int) -> Response:
     )
 
 
+@app.get("/api/md/runs/{run_id}/frame/{frame_index}/sdf")
+def md_frame_sdf(run_id: str, frame_index: int) -> Response:
+    require_local_jobs()
+    run = jobs.get_md_run_full(run_id)
+    if run is None or run["status"] != "completed":
+        raise HTTPException(404, "Completed MD trajectory not found.")
+    trajectory = run["result"].get("trajectory_sdf") if run["result"] else None
+    if not trajectory:
+        raise HTTPException(404, "MD trajectory not found.")
+    frames = [frame for frame in trajectory.split("$$$$") if frame.strip()]
+    if frame_index < 0 or frame_index >= len(frames):
+        raise HTTPException(404, "MD trajectory frame not found.")
+    molecule = Chem.MolFromMolBlock(frames[frame_index].strip(), removeHs=False)
+    if molecule is None:
+        raise HTTPException(422, "MD trajectory frame could not be parsed.")
+    sdf = Chem.MolToMolBlock(molecule) + "\n$$$$\n"
+    return Response(
+        sdf,
+        media_type="chemical/x-mdl-sdfile",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
 @app.get("/api/admet")
 def admet_availability() -> dict:
     return admet.availability()

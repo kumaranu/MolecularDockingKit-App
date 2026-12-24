@@ -710,13 +710,16 @@ async function showMdFrame3D(runId, frameIndex) {
       await showMdFrameSvg(runId, frameIndex);
       return;
     }
+    const response = await fetch(`/api/md/runs/${runId}/frame/${frameIndex}/sdf`);
+    if (!response.ok) throw new Error("The 3D trajectory frame could not be loaded.");
+    const sdf = await response.text();
     if (!mdViewer) {
       mdViewer = $3Dmol.createViewer(byId("md-viewer"), {
         backgroundColor: "#f0f5f6",
       });
     }
     mdViewer.removeAllModels();
-    mdViewer.addModel(mdFrames[frameIndex], "sdf");
+    mdViewer.addModel(sdf, "sdf");
     if (mdRenderStyle === "sphere") {
       mdViewer.setStyle({}, { sphere: { scale: 0.28, colorscheme: "cyanCarbon" } });
     } else if (mdRenderStyle === "line") {

@@ -192,6 +192,11 @@ def test_md_frame_svg_endpoint_renders(monkeypatch, tmp_path):
     assert response.headers["content-type"].startswith("image/svg+xml")
     assert "<svg" in response.text
     assert "bounds" in response.text.lower() or len(response.text) > 100
+    sdf_response = client.get(f"/api/md/runs/{run_id}/frame/0/sdf")
+    assert sdf_response.status_code == 200
+    assert sdf_response.headers["content-type"].startswith("chemical/x-mdl-sdfile")
+    assert "V2000" in sdf_response.text
+    assert "$$$$" in sdf_response.text
 
 
 def test_md_availability_and_run_history(monkeypatch, tmp_path):
