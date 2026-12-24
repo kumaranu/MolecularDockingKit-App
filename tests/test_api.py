@@ -1,6 +1,7 @@
 import json
 import math
 import sqlite3
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -164,6 +165,8 @@ def test_standalone_md_3d_viewer_contains_all_styles(tmp_path):
         assert style in report
     assert "const frames =" in report
     assert "frameStyle()" in report
+    assert "}, 500);" in report
+    assert "Playing" in report
 
 
 def test_verify_md_notebook_adds_repository_root_to_path():
@@ -180,6 +183,8 @@ def test_verify_md_notebook_adds_repository_root_to_path():
     assert "repo_root" in source
     assert "sys.path" in source
     assert "from scripts.verify_md_3d import" in source
+    assert "ThreadingHTTPServer" in source
+    assert "IFrame(viewer_url" in source
 
 
 def test_md_frame_svg_endpoint_renders(monkeypatch, tmp_path):

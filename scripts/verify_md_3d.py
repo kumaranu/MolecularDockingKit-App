@@ -108,20 +108,33 @@ def html_report(frames: list[str], title: str) -> str:
       viewer.zoomTo();
       viewer.render();
       document.getElementById("frame").value = String(index);
+      const state = timer ? " - Playing" : "";
       document.getElementById("status").textContent =
-        `Frame ${{index}} of ${{frames.length - 1}}`;
+        `Frame ${{index}} of ${{frames.length - 1}}${{state}}`;
     }}
 
     document.getElementById("frame").addEventListener("input", event => {{
+      if (timer) {{
+        clearInterval(timer);
+        timer = null;
+      }}
       index = Number(event.target.value);
       render();
     }});
     document.getElementById("style").addEventListener("change", render);
     document.getElementById("previous").addEventListener("click", () => {{
+      if (timer) {{
+        clearInterval(timer);
+        timer = null;
+      }}
       index = Math.max(0, index - 1);
       render();
     }});
     document.getElementById("next").addEventListener("click", () => {{
+      if (timer) {{
+        clearInterval(timer);
+        timer = null;
+      }}
       index = Math.min(frames.length - 1, index + 1);
       render();
     }});
@@ -130,7 +143,8 @@ def html_report(frames: list[str], title: str) -> str:
       timer = setInterval(() => {{
         index = index >= frames.length - 1 ? 0 : index + 1;
         render();
-      }}, 200);
+      }}, 500);
+      render();
     }});
     document.getElementById("pause").addEventListener("click", () => {{
       if (timer) clearInterval(timer);
