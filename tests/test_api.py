@@ -274,6 +274,8 @@ def test_md_viewer_uses_explicit_frames_and_ready_status():
     assert 'mdViewer.resize()' in script
     assert 'Trajectory not loaded' in script
     assert 'async function loadMdTrajectory' in script
+    assert 'async function showMdFrameSvg' in script
+    assert '/frame/${frameIndex}/svg' in script
 
 
 def test_local_deploy_health_check_accepts_account_required_api():

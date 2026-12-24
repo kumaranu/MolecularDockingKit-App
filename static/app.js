@@ -690,6 +690,44 @@ async function showMdRun(runId) {
   }
 }
 
+async function showMdFrame(runId, frameIndex) {
+  mdFrameIndex = frameIndex;
+  byId("md-frame").value = String(frameIndex);
+  byId("md-frame-status").textContent =
+    `Frame ${frameIndex} of ${Math.max(0, mdFrames.length - 1)}`;
+  if (!window.$3Dmol) {
+    await showMdFrameSvg(runId, frameIndex);
+    return;
+  }
+  try {
+    mdViewer.removeAllModels();
+    mdViewer.addModel(mdFrames[frameIndex], "sdf");
+    mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
+    mdViewer.zoomTo();
+    mdViewer.resize();
+    mdViewer.render();
+    byId("md-fallback").hidden = true;
+    byId("md-fallback").style.display = "none";
+    byId("md-viewer").style.display = "block";
+    byId("md-viewer").hidden = false;
+  } catch (error) {
+    await showMdFrameSvg(runId, frameIndex);
+  }
+}
+
+async function showMdFrameSvg(runId, frameIndex) {
+  try {
+    const response = await fetch(`/api/md/runs/${runId}/frame/${frameIndex}/svg`);
+    if (!response.ok) throw new Error("The trajectory frame could not be rendered.");
+    byId("md-fallback").innerHTML = await response.text();
+    byId("md-fallback").style.display = "grid";
+    byId("md-viewer").style.display = "none";
+  } catch (error) {
+    byId("md-playback-status").textContent =
+      `Trajectory frame unavailable: ${error.message}`;
+  }
+}
+
 async function loadMdTrajectory(runId) {
   try {
     byId("md-playback-status").textContent = "Loading trajectory…";
@@ -711,17 +749,11 @@ async function loadMdTrajectory(runId) {
     mdFrameIndex = 0;
     byId("md-frame-status").textContent = `Frame 0 of ${mdFrames.length - 1}`;
     byId("md-viewer").replaceChildren();
-    if (!window.$3Dmol) throw new Error("3D viewer library could not be loaded.");
-    mdViewer = $3Dmol.createViewer(byId("md-viewer"), { backgroundColor: "#f0f5f6" });
-    mdViewer.removeAllModels();
-    mdViewer.addModel(mdFrames[0], "sdf");
-    mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
-    mdViewer.zoomTo();
-    mdViewer.render();
-    mdViewer.resize();
-    mdViewer.render();
-    const modelCount = typeof mdViewer.getModel === "function" ? 1 : 0;
-    if (!modelCount) throw new Error("The trajectory frame model could not be created.");
+    if (window.$3Dmol) {
+      mdViewer = $3Dmol.createViewer(byId("md-viewer"), { backgroundColor: "#f0f5f6" });
+      mdViewer.removeAllModels();
+    }
+    await showMdFrame(selectedMdRunId, 0);
     byId("md-playback-status").textContent =
       `Ready · ${mdFrames.length} trajectory frame(s)`;
     drawEnergyChart(energies);
@@ -948,11 +980,7 @@ byId("md-play").addEventListener("click", () => {
     byId("md-frame-status").textContent =
       `Frame ${mdFrameIndex} of ${mdFrames.length - 1}`;
     mdViewer.removeAllModels();
-    mdViewer.addModel(mdFrames[mdFrameIndex], "sdf");
-    mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
-    mdViewer.zoomTo();
-    mdViewer.resize();
-    mdViewer.render();
+    showMdFrame(selectedMdRunId, mdFrameIndex);
   }, 200);
 });
 byId("md-pause").addEventListener("click", () => {
@@ -965,12 +993,7 @@ byId("md-frame").addEventListener("input", (event) => {
   mdFrameIndex = Number(event.target.value);
   byId("md-frame-status").textContent = `Frame ${mdFrameIndex} of ${Math.max(0, mdFrames.length - 1)}`;
   if (mdViewer) {
-    mdViewer.removeAllModels();
-    mdViewer.addModel(mdFrames[mdFrameIndex], "sdf");
-    mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
-    mdViewer.zoomTo();
-    mdViewer.resize();
-    mdViewer.render();
+    showMdFrame(selectedMdRunId, mdFrameIndex);
   }
 });
 byId("compounds").addEventListener("input", markProjectDirty);

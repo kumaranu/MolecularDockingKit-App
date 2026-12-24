@@ -233,6 +233,31 @@ def md_energies(run_id: str) -> Response:
     )
 
 
+@app.get("/api/md/runs/{run_id}/frame/{frame_index}/svg")
+def md_frame_svg(run_id: str, frame_index: int) -> Response:
+    require_local_jobs()
+    run = jobs.get_md_run_full(run_id)
+    if run is None or run["status"] != "completed":
+        raise HTTPException(404, "Completed MD trajectory not found.")
+    trajectory = run["result"].get("trajectory_sdf") if run["result"] else None
+    if not trajectory:
+        raise HTTPException(404, "MD trajectory not found.")
+    frames = [frame for frame in trajectory.split("$$$$") if frame.strip()]
+    if frame_index < 0 or frame_index >= len(frames):
+        raise HTTPException(404, "MD trajectory frame not found.")
+    molecule = Chem.MolFromMolBlock(frames[frame_index].strip(), removeHs=False)
+    if molecule is None:
+        raise HTTPException(422, "MD trajectory frame could not be rendered.")
+    drawing = Draw.MolDraw2DSVG(700, 420)
+    drawing.DrawMolecule(molecule)
+    drawing.FinishDrawing()
+    return Response(
+        drawing.GetDrawingText(),
+        media_type="image/svg+xml",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
 @app.get("/api/admet")
 def admet_availability() -> dict:
     return admet.availability()
