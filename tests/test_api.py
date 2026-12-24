@@ -147,6 +147,25 @@ def test_docking_status_reports_configured_resource_limits(monkeypatch):
     assert data["account_storage_limit_bytes"] == "102400"
 
 
+def test_standalone_md_3d_viewer_contains_all_styles(tmp_path):
+    from scripts.verify_md_3d import html_report
+
+    frames = [
+        "ethanol\n RDKit          3D\n\n  3  2  0  0  0  0  0  0  0  0999 V2000\n"
+        "    0.0000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+        "    1.2000    0.0000    0.0000 C   0  0  0  0  0  0  0  0  0  0  0  0\n"
+        "    2.0000    0.5000    0.0000 O   0  0  0  0  0  0  0  0  0  0  0  0\n"
+        "  1  2  1  0  0  0\n"
+        "  2  3  1  0  0  0\n"
+        "M  END\n$$$$\n",
+    ]
+    report = html_report(frames, "test")
+    for style in ("Stick", "Sphere", "Line", "Cross", "Ball and Stick"):
+        assert style in report
+    assert "const frames =" in report
+    assert "frameStyle()" in report
+
+
 def test_md_frame_svg_endpoint_renders(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))

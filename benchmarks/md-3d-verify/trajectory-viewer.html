@@ -1,0 +1,92 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>ASE-MD 3D verification: CCO</title>
+  <script src="https://cdn.jsdelivr.net/npm/3dmol@2.5.2/build/3Dmol-min.js"></script>
+  <style>
+    body { margin: 0; font-family: sans-serif; background: #eef3f4; }
+    #viewer { width: 100%; height: 520px; }
+    .controls { display: flex; gap: 12px; align-items: center; padding: 12px; }
+    select, input, button { font: inherit; }
+  </style>
+</head>
+<body>
+  <div id="viewer"></div>
+  <div class="controls">
+    <button id="previous">Previous</button>
+    <button id="play">Play</button>
+    <button id="pause">Pause</button>
+    <button id="next">Next</button>
+    <input id="frame" type="range" min="0" max="10" value="0">
+    <label>Style
+      <select id="style">
+        <option value="stick">Stick</option>
+        <option value="sphere">Sphere</option>
+        <option value="line">Line</option>
+        <option value="cross">Cross</option>
+        <option value="ballStick">Ball and Stick</option>
+      </select>
+    </label>
+    <span id="status">Frame 0 of 10</span>
+  </div>
+  <script>
+    const frames = ["Frame 0\n     RDKit          3D\n\n  9  8  0  0  0  0  0  0  0  0999 V2000\n   -0.8863    0.1641   -0.0728 C   0  0  0  0  0  0  0  0  0  0  0  0\n    0.4727   -0.5042   -0.0484 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3853    0.2794    0.7067 O   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.8211    1.1573   -0.5291 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.6057   -0.4358   -0.6371 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.2644    0.3056    0.9450 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.8686   -0.6258   -1.0612 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.4053   -1.4920    0.4167 H   0  0  0  0  0  0  0  0  0  0  0  0\n    1.4456    1.1513    0.2803 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\n  1  4  1  0\n  1  5  1  0\n  1  6  1  0\n  2  7  1  0\n  2  8  1  0\n  3  9  1  0\nM  END\n\n$$$$\n", "Frame 1\n     RDKit          3D\n\n  9  8  0  0  0  0  0  0  0  0999 V2000\n   -0.8848    0.1594   -0.0693 C   0  0  0  0  0  0  0  0  0  0  0  0\n    0.4777   -0.5131   -0.0545 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3854    0.2783    0.7070 O   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.8340    1.1702   -0.5178 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.6045   -0.4184   -0.6298 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.2788    0.3111    0.9306 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.8823   -0.6260   -1.0634 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.3953   -1.4734    0.4142 H   0  0  0  0  0  0  0  0  0  0  0  0\n    1.4399    1.1441    0.2876 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\n  1  4  1  0\n  1  5  1  0\n  1  6  1  0\n  2  7  1  0\n  2  8  1  0\n  3  9  1  0\nM  END\n\n$$$$\n", "Frame 2\n     RDKit          3D\n\n  9  8  0  0  0  0  0  0  0  0999 V2000\n   -0.8833    0.1556   -0.0659 C   0  0  0  0  0  0  0  0  0  0  0  0\n    0.4827   -0.5198   -0.0608 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3852    0.2766    0.7077 O   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.8460    1.1789   -0.5074 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.6051   -0.4042   -0.6262 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.2960    0.3138    0.9184 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.8935   -0.6270   -1.0629 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.3865   -1.4596    0.4131 H   0  0  0  0  0  0  0  0  0  0  0  0\n    1.4324    1.1375    0.2916 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\n  1  4  1  0\n  1  5  1  0\n  1  6  1  0\n  2  7  1  0\n  2  8  1  0\n  3  9  1  0\nM  END\n\n$$$$\n", "Frame 3\n     RDKit          3D\n\n  9  8  0  0  0  0  0  0  0  0999 V2000\n   -0.8818    0.1538   -0.0634 C   0  0  0  0  0  0  0  0  0  0  0  0\n    0.4876   -0.5241   -0.0663 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3842    0.2743    0.7084 O   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.8544    1.1813   -0.4968 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.6053   -0.3933   -0.6262 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.3140    0.3130    0.9104 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.9019   -0.6295   -1.0636 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.3802   -1.4568    0.4156 H   0  0  0  0  0  0  0  0  0  0  0  0\n    1.4246    1.1379    0.2946 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\n  1  4  1  0\n  1  5  1  0\n  1  6  1  0\n  2  7  1  0\n  2  8  1  0\n  3  9  1  0\nM  END\n\n$$$$\n", "Frame 4\n     RDKit          3D\n\n  9  8  0  0  0  0  0  0  0  0999 V2000\n   -0.8800    0.1521   -0.0610 C   0  0  0  0  0  0  0  0  0  0  0  0\n    0.4926   -0.5275   -0.0711 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3826    0.2711    0.7090 O   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.8594    1.1805   -0.4826 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.6083   -0.3874   -0.6285 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.3290    0.3103    0.9104 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.9101   -0.6332   -1.0658 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.3786   -1.4650    0.4236 H   0  0  0  0  0  0  0  0  0  0  0  0\n    1.4211    1.1443    0.2936 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\n  1  4  1  0\n  1  5  1  0\n  1  6  1  0\n  2  7  1  0\n  2  8  1  0\n  3  9  1  0\nM  END\n\n$$$$\n", "Frame 5\n     RDKit          3D\n\n  9  8  0  0  0  0  0  0  0  0999 V2000\n   -0.8784    0.1515   -0.0590 C   0  0  0  0  0  0  0  0  0  0  0  0\n    0.4959   -0.5307   -0.0760 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3805    0.2674    0.7103 O   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.8591    1.1743   -0.4659 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.6137   -0.3870   -0.6333 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.3402    0.3036    0.9168 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.9138   -0.6396   -1.0673 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.3796   -1.4774    0.4318 H   0  0  0  0  0  0  0  0  0  0  0  0\n    1.4199    1.1508    0.2910 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\n  1  4  1  0\n  1  5  1  0\n  1  6  1  0\n  2  7  1  0\n  2  8  1  0\n  3  9  1  0\nM  END\n\n$$$$\n", "Frame 6\n     RDKit          3D\n\n  9  8  0  0  0  0  0  0  0  0999 V2000\n   -0.8770    0.1519   -0.0573 C   0  0  0  0  0  0  0  0  0  0  0  0\n    0.4981   -0.5336   -0.0800 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3789    0.2634    0.7107 O   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.8512    1.1690   -0.4492 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.6212   -0.3927   -0.6441 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.3469    0.2943    0.9289 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.9185   -0.6492   -1.0718 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.3810   -1.4908    0.4373 H   0  0  0  0  0  0  0  0  0  0  0  0\n    1.4205    1.1543    0.2861 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\n  1  4  1  0\n  1  5  1  0\n  1  6  1  0\n  2  7  1  0\n  2  8  1  0\n  3  9  1  0\nM  END\n\n$$$$\n", "Frame 7\n     RDKit          3D\n\n  9  8  0  0  0  0  0  0  0  0999 V2000\n   -0.8762    0.1534   -0.0559 C   0  0  0  0  0  0  0  0  0  0  0  0\n    0.4996   -0.5363   -0.0826 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3778    0.2600    0.7099 O   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.8388    1.1665   -0.4343 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.6268   -0.4026   -0.6578 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.3474    0.2806    0.9458 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.9225   -0.6626   -1.0801 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.3851   -1.5063    0.4376 H   0  0  0  0  0  0  0  0  0  0  0  0\n    1.4221    1.1555    0.2818 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\n  1  4  1  0\n  1  5  1  0\n  1  6  1  0\n  2  7  1  0\n  2  8  1  0\n  3  9  1  0\nM  END\n\n$$$$\n", "Frame 8\n     RDKit          3D\n\n  9  8  0  0  0  0  0  0  0  0999 V2000\n   -0.8759    0.1552   -0.0546 C   0  0  0  0  0  0  0  0  0  0  0  0\n    0.5008   -0.5391   -0.0842 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3769    0.2572    0.7087 O   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.8239    1.1649   -0.4237 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.6256   -0.4125   -0.6720 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.3400    0.2649    0.9626 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.9237   -0.6773   -1.0892 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.3918   -1.5190    0.4318 H   0  0  0  0  0  0  0  0  0  0  0  0\n    1.4231    1.1500    0.2826 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\n  1  4  1  0\n  1  5  1  0\n  1  6  1  0\n  2  7  1  0\n  2  8  1  0\n  3  9  1  0\nM  END\n\n$$$$\n", "Frame 9\n     RDKit          3D\n\n  9  8  0  0  0  0  0  0  0  0999 V2000\n   -0.8758    0.1566   -0.0540 C   0  0  0  0  0  0  0  0  0  0  0  0\n    0.5018   -0.5416   -0.0849 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3757    0.2551    0.7066 O   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.8032    1.1703   -0.4181 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.6141   -0.4189   -0.6800 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.3238    0.2451    0.9745 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.9213   -0.6901   -1.0956 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.3993   -1.5280    0.4226 H   0  0  0  0  0  0  0  0  0  0  0  0\n    1.4242    1.1401    0.2879 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\n  1  4  1  0\n  1  5  1  0\n  1  6  1  0\n  2  7  1  0\n  2  8  1  0\n  3  9  1  0\nM  END\n\n$$$$\n", "Frame 10\n     RDKit          3D\n\n  9  8  0  0  0  0  0  0  0  0999 V2000\n   -0.8760    0.1571   -0.0543 C   0  0  0  0  0  0  0  0  0  0  0  0\n    0.5024   -0.5450   -0.0856 C   0  0  0  0  0  0  0  0  0  0  0  0\n    1.3750    0.2533    0.7038 O   0  0  0  0  0  0  0  0  0  0  0  0\n   -0.7818    1.1819   -0.4181 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.5920   -0.4222   -0.6848 H   0  0  0  0  0  0  0  0  0  0  0  0\n   -1.3009    0.2223    0.9797 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.9156   -0.7020   -1.1014 H   0  0  0  0  0  0  0  0  0  0  0  0\n    0.4078   -1.5338    0.4122 H   0  0  0  0  0  0  0  0  0  0  0  0\n    1.4270    1.1245    0.2943 H   0  0  0  0  0  0  0  0  0  0  0  0\n  1  2  1  0\n  2  3  1  0\n  1  4  1  0\n  1  5  1  0\n  1  6  1  0\n  2  7  1  0\n  2  8  1  0\n  3  9  1  0\nM  END\n\n$$$$\n"];
+    let index = 0;
+    let timer = null;
+    const viewer = $3Dmol.createViewer(document.getElementById("viewer"), {
+      backgroundColor: "#eef3f4"
+    });
+
+    function frameStyle() {
+      const style = document.getElementById("style").value;
+      if (style === "sphere") return { sphere: { scale: 0.28, colorscheme: "cyanCarbon" } };
+      if (style === "line") return { line: { colorscheme: "cyanCarbon", linewidth: 1 } };
+      if (style === "cross") return { cross: { scale: 0.8, linewidth: 1, colorscheme: "cyanCarbon" } };
+      if (style === "ballStick") return {
+        stick: { radius: 0.12, colorscheme: "cyanCarbon" },
+        sphere: { scale: 0.25, colorscheme: "cyanCarbon" }
+      };
+      return { stick: { radius: 0.16, colorscheme: "cyanCarbon" } };
+    }
+
+    function render() {
+      if (!frames[index]) return;
+      viewer.removeAllModels();
+      viewer.addModel(frames[index], "sdf");
+      viewer.setStyle({}, frameStyle());
+      viewer.zoomTo();
+      viewer.render();
+      document.getElementById("frame").value = String(index);
+      document.getElementById("status").textContent =
+        `Frame ${index} of ${frames.length - 1}`;
+    }
+
+    document.getElementById("frame").addEventListener("input", event => {
+      index = Number(event.target.value);
+      render();
+    });
+    document.getElementById("style").addEventListener("change", render);
+    document.getElementById("previous").addEventListener("click", () => {
+      index = Math.max(0, index - 1);
+      render();
+    });
+    document.getElementById("next").addEventListener("click", () => {
+      index = Math.min(frames.length - 1, index + 1);
+      render();
+    });
+    document.getElementById("play").addEventListener("click", () => {
+      if (timer) return;
+      timer = setInterval(() => {
+        index = index >= frames.length - 1 ? 0 : index + 1;
+        render();
+      }, 200);
+    });
+    document.getElementById("pause").addEventListener("click", () => {
+      if (timer) clearInterval(timer);
+      timer = null;
+    });
+    render();
+  </script>
+</body>
+</html>
