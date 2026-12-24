@@ -77,6 +77,16 @@ class DockingBatch(BaseModel):
     compounds: Annotated[list[Compound], Field(min_length=1)]
 
 
+class MDRunRequest(BaseModel):
+    compound: Compound
+    steps: int = Field(default=1000, ge=1, le=10000)
+    timestep_fs: float = Field(default=0.5, gt=0, le=5)
+    temperature_k: float = Field(default=300, gt=0, le=2000)
+    friction_per_fs: float = Field(default=0.01, gt=0, le=10)
+    sample_interval: int = Field(default=10, ge=1, le=100)
+    seed: int = Field(default=42, ge=0, le=2**31 - 1)
+
+
 class CustomTargetRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     receptor: str = Field(min_length=1)
@@ -119,6 +129,108 @@ def docking_availability() -> dict:
             "MDK_ACCOUNT_STORAGE_LIMIT_BYTES"
         ),
     }
+
+
+@app.get("/api/md")
+def md_availability() -> dict:
+    try:
+        import ase_md_workflows  # noqa: F401
+        available = True
+    except ImportError:
+        available = False
+    return {
+        "enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
+        "available": available,
+        "limitations": [
+            "Isolated-molecule vacuum MD only.",
+            "No solvent, protein, periodic boundaries, or binding free energy.",
+            "MMFF94 and default settings require scientific review.",
+        ],
+    }
+
+
+@app.post("/api/projects/{project_id}/md/runs", status_code=202)
+def submit_md_run(project_id: str, request: MDRunRequest) -> dict:
+    require_local_jobs()
+    compound = validate_docking_compound(request.compound)
+    config = {
+        "steps": request.steps,
+        "timestep_fs": request.timestep_fs,
+        "temperature_k": request.temperature_k,
+        "friction_per_fs": request.friction_per_fs,
+        "sample_interval": request.sample_interval,
+        "seed": request.seed,
+    }
+    try:
+        run_id = jobs.create_md_run(project_id, compound["name"], compound["smiles"], config)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except jobs.DailyJobLimitExceeded as exc:
+        raise HTTPException(429, str(exc)) from exc
+    return {"id": run_id, "status": "queued"}
+
+
+@app.get("/api/projects/{project_id}/md/runs")
+def md_runs(project_id: str) -> list[dict]:
+    require_local_jobs()
+    return jobs.list_md_runs(project_id)
+
+
+@app.get("/api/md/runs/{run_id}")
+def md_run(run_id: str) -> dict:
+    require_local_jobs()
+    run = jobs.get_md_run(run_id)
+    if run is None:
+        raise HTTPException(404, "MD run not found.")
+    return run
+
+
+@app.get("/api/md/runs/{run_id}/trajectory")
+def md_trajectory(run_id: str) -> Response:
+    require_local_jobs()
+    run = jobs.get_md_run(run_id)
+    if run is None or run["status"] != "completed":
+        raise HTTPException(404, "Completed MD trajectory not found.")
+    trajectory = run["result"].get("trajectory_sdf") if run["result"] else None
+    if not trajectory:
+        raise HTTPException(404, "MD trajectory not found.")
+    return Response(
+        trajectory,
+        media_type="chemical/x-mdl-sdfile",
+        headers={"Content-Disposition": f'attachment; filename="md-{run_id}-trajectory.sdf"'},
+    )
+
+
+@app.get("/api/md/runs/{run_id}/final")
+def md_final(run_id: str) -> Response:
+    require_local_jobs()
+    run = jobs.get_md_run(run_id)
+    if run is None or run["status"] != "completed":
+        raise HTTPException(404, "Completed MD result not found.")
+    final_sdf = run["result"].get("final_sdf") if run["result"] else None
+    if not final_sdf:
+        raise HTTPException(404, "Final MD structure not found.")
+    return Response(
+        final_sdf,
+        media_type="chemical/x-mdl-sdfile",
+        headers={"Content-Disposition": f'attachment; filename="md-{run_id}-final.sdf"'},
+    )
+
+
+@app.get("/api/md/runs/{run_id}/energies")
+def md_energies(run_id: str) -> Response:
+    require_local_jobs()
+    run = jobs.get_md_run(run_id)
+    if run is None or run["status"] != "completed":
+        raise HTTPException(404, "Completed MD result not found.")
+    energies = run["result"].get("energies_csv") if run["result"] else None
+    if not energies:
+        raise HTTPException(404, "MD energy data not found.")
+    return Response(
+        energies,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="md-{run_id}-energies.csv"'},
+    )
 
 
 @app.get("/api/admet")

@@ -178,7 +178,7 @@ def configure_account(app: FastAPI) -> None:
 
     @app.delete("/api/account/{kind}/{identifier}", status_code=204)
     def delete_account_data(kind: str, identifier: str) -> Response:
-        if kind not in {"comparisons", "docking-jobs", "targets", "projects", "project-compounds"}:
+        if kind not in {"comparisons", "docking-jobs", "md-runs", "targets", "projects", "project-compounds"}:
             raise HTTPException(404, "Account item not found.")
         try:
             deleted = jobs.delete_account_record(kind, identifier)
@@ -208,6 +208,14 @@ def configure_account(app: FastAPI) -> None:
         if job is None:
             raise HTTPException(404, "Docking job not found.")
         return job
+
+    @app.get("/api/account/md-runs/{run_id}")
+    def account_md_run(run_id: str, response: Response) -> dict:
+        response.headers["Cache-Control"] = "no-store"
+        run = jobs.get_md_run(run_id)
+        if run is None:
+            raise HTTPException(404, "MD run not found.")
+        return run
 
     @app.get("/api/account/projects/{project_id}/compounds")
     def account_project_compounds(project_id: str, response: Response) -> dict:

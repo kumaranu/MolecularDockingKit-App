@@ -135,6 +135,14 @@ def connect() -> sqlite3.Connection:
             compound_count INTEGER NOT NULL, result TEXT NOT NULL
         )"""
     )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS md_runs (
+            id TEXT PRIMARY KEY, project_id TEXT, name TEXT NOT NULL, smiles TEXT NOT NULL,
+            config TEXT NOT NULL, status TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            result TEXT, error TEXT
+        )"""
+    )
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_submissions'").fetchone():
         db.execute("CREATE TABLE job_submissions (day TEXT PRIMARY KEY, count INTEGER NOT NULL)")
         db.execute(
@@ -313,6 +321,19 @@ def delete_account_record(kind: str, identifier: str) -> bool:
                     shutil.rmtree(path)
             db.execute("DELETE FROM jobs WHERE id = ?", (identifier,))
             return True
+        if kind == "md-runs":
+            run = db.execute(
+                "SELECT status FROM md_runs WHERE id = ?", (identifier,)
+            ).fetchone()
+            if run is None:
+                return False
+            if run["status"] not in {"completed", "failed"}:
+                raise AccountDataConflict("Queued or running MD runs cannot be deleted.")
+            path = _job_directory_for_deletion("md-runs", identifier)
+            if path is not None:
+                shutil.rmtree(path)
+            db.execute("DELETE FROM md_runs WHERE id = ?", (identifier,))
+            return True
         if kind == "targets":
             if not db.execute("SELECT 1 FROM custom_targets WHERE id = ?", (identifier,)).fetchone():
                 return False
@@ -405,6 +426,13 @@ def account_dashboard() -> dict:
                       jobs.project_id, projects.name AS project_name
                FROM jobs LEFT JOIN projects ON jobs.project_id = projects.id ORDER BY jobs.rowid DESC"""
         ).fetchall()
+        md_rows = db.execute(
+            """SELECT md_runs.id, md_runs.name, md_runs.status, md_runs.created_at,
+                      md_runs.result, md_runs.error, md_runs.project_id,
+                      projects.name AS project_name
+               FROM md_runs LEFT JOIN projects ON md_runs.project_id = projects.id
+               ORDER BY md_runs.rowid DESC"""
+        ).fetchall()
     docking_jobs = []
     for row in rows:
         job = dict(row)
@@ -413,6 +441,13 @@ def account_dashboard() -> dict:
         job["score"] = result.get("score") if result is not None else None
         job["has_pose"] = bool(result and result.get("pose_sdf"))
         docking_jobs.append(job)
+    md_runs = []
+    for row in md_rows:
+        run = dict(row)
+        raw_result = run.pop("result")
+        result = json.loads(raw_result) if raw_result else None
+        run["has_trajectory"] = bool(result and result.get("trajectory_sdf"))
+        md_runs.append(run)
     storage_bytes = account_storage_bytes()
     return {
         "storage_bytes": storage_bytes,
@@ -423,6 +458,7 @@ def account_dashboard() -> dict:
         "targets": targets,
         "comparisons": comparisons,
         "docking_jobs": docking_jobs,
+        "md_runs": md_runs,
     }
 
 
@@ -466,6 +502,99 @@ def create_job(name: str, smiles: str) -> str:
         DEFAULT_PROJECT_ID, [{"name": name, "smiles": smiles}], save_input=False
     )
     return job_ids[0]
+
+
+def create_md_run(
+    project_id: str,
+    name: str,
+    smiles: str,
+    config: dict,
+) -> str:
+    run_id = uuid.uuid4().hex
+    with closing(connect()) as db, db:
+        project = db.execute(
+            "SELECT id FROM projects WHERE id = ?", (project_id,)
+        ).fetchone()
+        if project is None:
+            raise LookupError("Project not found.")
+        if os.environ.get("MDK_LOCAL_ACCOUNT") == "1":
+            submitted, _ = _daily_job_usage(db)
+            if submitted + 1 > ACCOUNT_DAILY_JOB_LIMIT:
+                raise DailyJobLimitExceeded(
+                    f"Daily limit of {ACCOUNT_DAILY_JOB_LIMIT} docking and MD jobs would be exceeded; it resets at midnight UTC."
+                )
+        db.execute(
+            """INSERT INTO md_runs
+               (id, project_id, name, smiles, config, status)
+               VALUES (?, ?, ?, ?, ?, 'queued')""",
+            (run_id, project_id, name, smiles, json.dumps(config)),
+        )
+        db.execute(
+            """INSERT INTO job_submissions (day, count) VALUES (date('now'), 1)
+               ON CONFLICT(day) DO UPDATE SET count = count + 1"""
+        )
+    return run_id
+
+
+def list_md_runs(project_id: str) -> list[dict]:
+    with closing(connect()) as db:
+        rows = db.execute(
+            """SELECT id, project_id, name, smiles, config, status,
+                      created_at, result, error
+               FROM md_runs WHERE project_id = ? ORDER BY rowid DESC""",
+            (project_id,),
+        ).fetchall()
+    runs = []
+    for row in rows:
+        run = dict(row)
+        run["config"] = json.loads(run["config"])
+        run["result"] = json.loads(run["result"]) if run["result"] else None
+        runs.append(run)
+    return runs
+
+
+def get_md_run(run_id: str) -> dict | None:
+    with closing(connect()) as db:
+        row = db.execute("SELECT * FROM md_runs WHERE id = ?", (run_id,)).fetchone()
+    if row is None:
+        return None
+    run = dict(row)
+    run["config"] = json.loads(run["config"])
+    run["result"] = json.loads(run["result"]) if run["result"] else None
+    return run
+
+
+def claim_md_run() -> dict | None:
+    with closing(connect()) as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT * FROM md_runs WHERE status = 'queued' ORDER BY rowid LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        db.execute("UPDATE md_runs SET status = 'running' WHERE id = ?", (row["id"],))
+        return dict(row)
+
+
+def finish_md_run(run_id: str, *, result: dict | None = None, error: str | None = None) -> None:
+    with closing(connect()) as db, db:
+        db.execute(
+            "UPDATE md_runs SET status = ?, result = ?, error = ? WHERE id = ?",
+            (
+                "failed" if error else "completed",
+                json.dumps(result) if result is not None else None,
+                error,
+                run_id,
+            ),
+        )
+
+
+def fail_interrupted_md_runs() -> None:
+    with closing(connect()) as db, db:
+        db.execute(
+            "UPDATE md_runs SET status = 'failed', error = 'Worker stopped before this MD run completed.' "
+            "WHERE status = 'running'"
+        )
 
 
 def list_jobs(project_id: str) -> list[dict]:

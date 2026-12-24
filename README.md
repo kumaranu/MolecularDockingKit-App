@@ -228,6 +228,28 @@ Training is intentionally not automatic. Independent holdout data, label
 verification, scaffold leakage checks, calibration, uncertainty, and expert
 review are required before any model is treated as validated.
 
+### Run isolated small-molecule MD
+
+The app can submit isolated-molecule Langevin MD through the separate
+[`ase-md-workflows`](https://github.com/kumaranu/ase-md-workflows) package.
+Install the package into the app and docking worker environments:
+
+```bash
+python -m pip install -e '.[md]'
+conda run --no-capture-output --prefix "$PWD/.rdock-env" \
+  python -m pip install \
+  'ase-md-workflows @ git+https://github.com/kumaranu/ase-md-workflows.git@749a2b4d1399266afef30ea222f8839593ea18b4'
+```
+
+MD runs record their configuration, seed, versions, input/output hashes,
+trajectory frames, final structure, energies, completion/failure status, and
+limitations. The UI provides trajectory playback and an energy chart.
+
+This workflow is isolated-molecule vacuum MD with MMFF94. It does not include
+solvent, a protein, periodic boundaries, or binding-free-energy calculations.
+Its results are not validated research decisions and can fail for unsupported
+chemistry.
+
 Optional ADMET-AI predictions run locally with pretrained ADMET-AI models, not
 ChemDiscoveryML-trained weights. Install on Python 3.11 or 3.12 with
 `python -m pip install -e '.[admet]'`, then start the app with
