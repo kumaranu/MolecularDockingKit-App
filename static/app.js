@@ -34,6 +34,8 @@ let mdMeasurementType = "distance";
 let mdBallScale = 0.25;
 let mdStickRadius = 0.12;
 let mdEnergyCsv = "";
+let mdMeasurementValues = [];
+let mdAtomClickFlag = false;
 
 async function requestJson(url, options) {
   const response = await fetch(url, options);
@@ -733,6 +735,7 @@ function drawEnergyChart(csvText) {
 
 function drawEnergyCursor() {
   if (mdEnergyCsv) drawEnergyChart(mdEnergyCsv);
+  drawMeasurementChart();
 }
 
 async function showMdRun(runId) {
@@ -835,12 +838,21 @@ async function showMdFrame3D(runId, frameIndex, renderToken) {
     } else {
       mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
     }
+    if (mdSelectedAtomIndices.length) {
+      mdViewer.setStyle(
+        { index: mdSelectedAtomIndices },
+        {
+          sphere: { scale: Math.max(mdBallScale * 1.55, 0.32), color: "#ffb000" },
+        },
+      );
+    }
     mdViewer.zoomTo();
     mdViewer.resize();
     mdViewer.setClickable({}, true, (atom) => {
       if (!atom) return;
       const atomIndex = Number.isInteger(atom.index) ? atom.index : atom.serial;
       if (!Number.isInteger(atomIndex)) return;
+      mdAtomClickFlag = true;
       const needed = mdMeasurementType === "distance" ? 2 : mdMeasurementType === "angle" ? 3 : 4;
       if (mdSelectedAtomIndices.length >= needed) mdSelectedAtomIndices = [];
       if (!mdSelectedAtomIndices.includes(atomIndex)) mdSelectedAtomIndices.push(atomIndex);
@@ -897,6 +909,143 @@ function mdDihedral(a, b, c, d) {
   return Math.atan2(y, x) * 180 / Math.PI;
 }
 
+function mdParseSdfPositions(sdf) {
+  const lines = sdf.trim().split(/\r?\n/);
+  const countsLine = lines.find((line, index) => index >= 3 && /\b(V2000|V3000)\b/.test(line));
+  if (!countsLine) return [];
+  if (countsLine.includes("V2000")) {
+    const countsIndex = lines.indexOf(countsLine);
+    const atomCount = Number(lines[countsIndex].slice(0, 3).trim());
+    const positions = [];
+    for (let index = 0; index < atomCount; index++) {
+      const fields = lines[countsIndex + 1 + index].trim().split(/\s+/);
+      if (fields.length >= 3) {
+        positions.push({
+          x: Number(fields[0]),
+          y: Number(fields[1]),
+          z: Number(fields[2]),
+        });
+      }
+    }
+    return positions;
+  }
+  return [];
+}
+
+function mdMeasurementValueForPositions(positions) {
+  const needed = mdMeasurementType === "distance" ? 2 : mdMeasurementType === "angle" ? 3 : 4;
+  if (positions.length < needed) return null;
+  const selected = mdSelectedAtomIndices.map((index) => positions[index]).filter(Boolean);
+  if (selected.length !== needed) return null;
+  if (needed === 2) return mdDistance(selected[0], selected[1]);
+  if (needed === 3) return mdAngle(selected[0], selected[1], selected[2]);
+  return mdDihedral(selected[0], selected[1], selected[2], selected[3]);
+}
+
+function drawMeasurementChart() {
+  const canvas = byId("md-measurement-chart");
+  if (!canvas) return;
+  const context = canvas.getContext("2d");
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  const needed = mdMeasurementType === "distance" ? 2 : mdMeasurementType === "angle" ? 3 : 4;
+  if (!mdSelectedAtomIndices.length || mdSelectedAtomIndices.length !== needed) {
+    context.fillStyle = "#60777d";
+    context.font = "12px DM Sans";
+    context.textAlign = "center";
+    context.fillText("Select atoms to plot a trajectory measurement", canvas.width / 2, canvas.height / 2);
+    mdMeasurementValues = [];
+    return;
+  }
+  mdMeasurementValues = mdFrames.map((frame) => {
+    const positions = mdParseSdfPositions(frame);
+    return mdMeasurementValueForPositions(positions);
+  }).filter((value) => value !== null);
+  if (!mdMeasurementValues.length) return;
+  const timeScale = mdTimeUnit === "ps" ? 0.001 : 1;
+  const xs = mdMeasurementValues.map((_, index) => {
+    const energyRow = mdEnergyRows[index];
+    return energyRow ? energyRow[0] * timeScale : index * timeScale;
+  });
+  const ys = mdMeasurementValues;
+  const minX = 0;
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const padding = { left: 72, right: 28, top: 28, bottom: 52 };
+  const plotWidth = canvas.width - padding.left - padding.right;
+  const plotHeight = canvas.height - padding.top - padding.bottom;
+  const xAt = (value) => padding.left + (maxX === minX ? 0 : (value - minX) / (maxX - minX)) * plotWidth;
+  const yAt = (value) => padding.top + (1 - (maxY === minY ? 0.5 : (value - minY) / (maxY - minY))) * plotHeight;
+
+  context.fillStyle = "#f9fbfb";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.strokeStyle = "#dce6e7";
+  context.fillStyle = "#60777d";
+  context.lineWidth = 1;
+  context.font = "11px DM Sans";
+  context.textAlign = "center";
+  for (let tick = 0; tick <= 5; tick++) {
+    const xValue = minX + (maxX - minX) * tick / 5;
+    const x = xAt(xValue);
+    context.beginPath();
+    context.moveTo(x, padding.top);
+    context.lineTo(x, canvas.height - padding.bottom);
+    context.stroke();
+    context.fillText(xValue.toFixed(mdTimeUnit === "ps" ? 2 : 1), x, canvas.height - padding.bottom + 20);
+  }
+  context.textAlign = "right";
+  for (let tick = 0; tick <= 5; tick++) {
+    const yValue = minY + (maxY - minY) * tick / 5;
+    const y = yAt(yValue);
+    context.beginPath();
+    context.moveTo(padding.left, y);
+    context.lineTo(canvas.width - padding.right, y);
+    context.stroke();
+    context.fillText(yValue.toFixed(needed === 2 ? 2 : 1), padding.left - 8, y + 4);
+  }
+
+  context.strokeStyle = "#3f5e66";
+  context.lineWidth = 1.2;
+  context.beginPath();
+  context.moveTo(padding.left, padding.top);
+  context.lineTo(padding.left, canvas.height - padding.bottom);
+  context.lineTo(canvas.width - padding.right, canvas.height - padding.bottom);
+  context.stroke();
+
+  context.strokeStyle = "#c75b45";
+  context.lineWidth = 2;
+  context.beginPath();
+  ys.forEach((value, index) => {
+    const x = xAt(xs[index]);
+    const y = yAt(value);
+    if (index === 0) context.moveTo(x, y);
+    else context.lineTo(x, y);
+  });
+  context.stroke();
+
+  const cursorIndex = Math.max(0, Math.min(ys.length - 1, mdFrameIndex));
+  const cursorX = xAt(xs[cursorIndex]);
+  context.save();
+  context.setLineDash([5, 4]);
+  context.strokeStyle = "#258e84";
+  context.beginPath();
+  context.moveTo(cursorX, padding.top);
+  context.lineTo(cursorX, canvas.height - padding.bottom);
+  context.stroke();
+  context.restore();
+  context.fillStyle = "#258e84";
+  context.beginPath();
+  context.arc(cursorX, yAt(ys[cursorIndex]), 4, 0, 2 * Math.PI);
+  context.fill();
+
+  const label = needed === 2 ? "Distance (Å)" : needed === 3 ? "Angle (degrees)" : "Dihedral (degrees)";
+  context.fillStyle = "#536d74";
+  context.font = "12px DM Sans";
+  context.textAlign = "center";
+  context.fillText(label, padding.left + plotWidth / 2, 18);
+  context.fillText(`Time (${mdTimeUnit})`, padding.left + plotWidth / 2, canvas.height - 12);
+}
+
 function applyMdMeasurements() {
   if (!mdViewer) return;
   if (typeof mdViewer.removeAllShapes === "function") mdViewer.removeAllShapes();
@@ -944,7 +1093,33 @@ function applyMdMeasurements() {
     byId("md-measurement-status").textContent =
       `${positions.length}/${needed} atoms selected`;
   }
+  if (mdSelectedAtomIndices.length) {
+    mdViewer.setStyle(
+      { index: mdSelectedAtomIndices },
+      { sphere: { scale: Math.max(mdBallScale * 1.55, 0.32), color: "#ffb000" } },
+    );
+  }
   mdViewer.render();
+  drawMeasurementChart();
+}
+
+async function clearMdMeasurements() {
+  if (!mdSelectedAtomIndices.length) {
+    mdMeasurementValues = [];
+    drawMeasurementChart();
+    return;
+  }
+  mdSelectedAtomIndices = [];
+  mdMeasurementValues = [];
+  if (typeof mdViewer?.removeAllShapes === "function") mdViewer.removeAllShapes();
+  byId("md-measurement-status").textContent =
+    mdMeasurementType === "distance" ? "Select 2 atoms" : mdMeasurementType === "angle" ? "Select 3 atoms" : "Select 4 atoms";
+  drawMeasurementChart();
+  if (selectedMdRunId && mdRenderMode === "3d") {
+    await showMdFrame(selectedMdRunId, mdFrameIndex);
+  } else if (mdViewer) {
+    mdViewer.render();
+  }
 }
 
 async function showMdFrameSvg(runId, frameIndex) {
@@ -991,6 +1166,7 @@ async function loadMdTrajectory(runId) {
     byId("md-playback-status").textContent =
       `Ready · ${mdFrames.length} trajectory frame(s)`;
     drawEnergyChart(energies);
+    drawMeasurementChart();
   } catch (error) {
     byId("md-playback-status").textContent =
       `Trajectory viewer unavailable: ${error.message}`;
@@ -1265,17 +1441,29 @@ byId("md-shift-energy").addEventListener("change", (event) => {
 });
 byId("md-measurement-type").addEventListener("change", (event) => {
   mdMeasurementType = event.target.value;
-  mdSelectedAtomIndices = [];
-  if (typeof mdViewer?.removeAllShapes === "function") mdViewer.removeAllShapes();
+  mdMeasurementValues = [];
+  clearMdMeasurements();
   byId("md-measurement-status").textContent =
     mdMeasurementType === "distance" ? "Select 2 atoms" : mdMeasurementType === "angle" ? "Select 3 atoms" : "Select 4 atoms";
   if (mdViewer) mdViewer.render();
 });
 byId("md-clear-measurement").addEventListener("click", () => {
-  mdSelectedAtomIndices = [];
-  if (typeof mdViewer?.removeAllShapes === "function") mdViewer.removeAllShapes();
-  byId("md-measurement-status").textContent = "Select atoms in the 3D viewer";
-  if (mdViewer) mdViewer.render();
+  clearMdMeasurements();
+});
+
+const mdViewerElement = byId("md-viewer");
+if (mdViewerElement) {
+  mdViewerElement.addEventListener("pointerdown", () => {
+    mdAtomClickFlag = false;
+    window.setTimeout(() => {
+      if (!mdAtomClickFlag && mdSelectedAtomIndices.length) clearMdMeasurements();
+    }, 20);
+  });
+}
+document.addEventListener("pointerdown", (event) => {
+  const viewerElement = byId("md-viewer");
+  if (viewerElement && viewerElement.contains(event.target)) return;
+  if (mdSelectedAtomIndices.length) clearMdMeasurements();
 });
 byId("compounds").addEventListener("input", markProjectDirty);
 byId("compound-file").addEventListener("change", importCompounds);

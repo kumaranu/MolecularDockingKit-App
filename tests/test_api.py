@@ -193,6 +193,9 @@ def test_md_app_3d_playback_uses_loaded_frames():
     assert "mdDistance(" in app_js
     assert "mdAngle(" in app_js
     assert "await loadMdTrajectory(runId)" in app_js
+    assert 'id="md-measurement-chart"' in index_html
+    assert "drawMeasurementChart" in app_js
+    assert "clearMdMeasurements" in app_js
     style_css = (Path(__file__).resolve().parents[1] / "static" / "style.css").read_text(
         encoding="utf-8"
     )
