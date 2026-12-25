@@ -268,6 +268,33 @@ def test_batch_reference_rejects_bad_identifiers(monkeypatch, tmp_path):
         worker.use_batch_reference({"batch_id": "../bad"}, tmp_path)
 
 
+def test_execute_mep_creates_path_and_energy_profile(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    run = {
+        "id": "n" * 32,
+        "name": "hydrogen path",
+        "reactant_xyz": "1\nReactant\nH -1.0 0.0 0.0\n",
+        "product_xyz": "1\nProduct\nH 1.0 0.0 0.0\n",
+        "config": json.dumps({
+            "images": 5,
+            "fmax": 0.02,
+            "steps": 500,
+            "spring": 0.1,
+            "interpolation": "linear",
+            "climb": True,
+            "calculator": "emt",
+            "model_b64": None,
+        }),
+    }
+    result = worker.execute_mep(run)
+    assert result["workflow"] == "ASE NEB/CI-NEB minimum-energy path"
+    assert result["path_frames"] == 5
+    assert "image" in result["energies_csv"]
+    assert result["path_xyz"].count("Hydrogen") + result["path_xyz"].count("H") >= 5
+    assert result["highest_image"] >= 0
+    assert set(result["output_sha256"]) == {"path_xyz", "energies_csv", "metadata"}
+
+
 def test_execute_md_creates_provenance_and_trajectory(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
     run = {
