@@ -178,6 +178,7 @@ def test_md_app_3d_playback_uses_loaded_frames():
     )
     assert "mdFrameSdfs[frameIndex]" in app_js
     assert "/frame/${frameIndex}/sdf" in app_js
+    assert "mdViewer.zoom(2.5)" in app_js
     assert "}, 500);" in app_js
     assert "Playing · frame" in app_js
     assert "ball-stick" in app_js
