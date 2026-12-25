@@ -487,6 +487,8 @@ def test_mep_viewer_controls_and_graphs_are_present():
     script = client.get("/static/app.js").text
     assert 'id="mep-reactant"' in html
     assert 'id="mep-product"' in html
+    assert "short H-H bond" in html
+    assert "stretched H-H bond" in html
     assert 'id="mep-climb"' in html
     assert 'id="mep-energy-chart"' in html
     assert 'id="mep-convergence-chart"' in html
