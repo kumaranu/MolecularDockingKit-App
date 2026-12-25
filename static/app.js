@@ -740,8 +740,8 @@ async function showMepFrame(runId, frameIndex) {
     mepViewer.removeAllModels();
     mepViewer.addModel(mepFrames[frameIndex], "xyz");
     mepViewer.setStyle({}, {
-      stick: { radius: 0.12, colorscheme: "cyanCarbon" },
-      sphere: { scale: 0.25, colorscheme: "cyanCarbon" },
+      stick: { radius: 0.18, colorscheme: "cyanCarbon" },
+      sphere: { scale: 0.42, colorscheme: "cyanCarbon" },
     });
     mepViewer.zoomTo();
     mepViewer.zoom(2.5);

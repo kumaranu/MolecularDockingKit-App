@@ -108,7 +108,7 @@
       <article class="card results-card">
         <div class="section-header"><div><div class="overline">06 &nbsp; TS / MEP</div><h2>ASE transition-state and minimum-energy paths</h2><p>NEB and climbing-image NEB for isolated systems. Convergence is not transition-state validation.</p></div><span class="tag">RESEARCH</span></div>
         <div class="mep-controls">
-          <label>Run name <input id="mep-name" type="text" value="MEP run"></label>
+          <label>Run name <input id="mep-name" type="text" value="H2 bond stretch"></label>
           <label>Images <input id="mep-images" type="number" min="3" max="31" value="7"></label>
           <label>Fmax <input id="mep-fmax" type="number" min="0.001" max="10" step="0.001" value="0.05"></label>
           <label>Steps <input id="mep-steps" type="number" min="1" max="5000" value="500"></label>
@@ -120,15 +120,17 @@
             <select id="mep-calculator"><option value="emt" selected>EMT demo</option><option value="mace">Trusted MACE model</option></select>
           </label>
           <label>Reactant XYZ
-            <textarea id="mep-reactant" rows="5" spellcheck="false">1
-Reactant
-H  -1.0  0.0  0.0
+            <textarea id="mep-reactant" rows="7" spellcheck="false">2
+Reactant: short H-H bond (about 0.75 Angstrom)
+H  -0.375  0.0  0.0
+H   0.375  0.0  0.0
 </textarea>
           </label>
           <label>Product XYZ
-            <textarea id="mep-product" rows="5" spellcheck="false">1
-Product
-H   1.0  0.0  0.0
+            <textarea id="mep-product" rows="7" spellcheck="false">2
+Product: stretched H-H bond (about 1.50 Angstrom)
+H  -0.75  0.0  0.0
+H   0.75  0.0  0.0
 </textarea>
           </label>
           <label>MACE model <input id="mep-model" type="file" accept=".model,.pt,.pth,.tar"></label>
