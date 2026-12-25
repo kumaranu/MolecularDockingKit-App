@@ -22,6 +22,7 @@ test = ["pytest>=8,<10", "httpx>=0.27,<1"]
 admet = ["admet-ai==2.0.1"]
 qsar = ["scikit-learn>=1.4,<2", "pandas>=2,<3"]
 md = ["ase-md-workflows @ git+https://github.com/kumaranu/ase-md-workflows.git@749a2b4d1399266afef30ea222f8839593ea18b4"]
+mep = ["ase-ts-mep-workflows @ git+https://github.com/kumaranu/ase-ts-mep-workflows.git@9ea8c1685e8671c07bbbff0b38935866346321ed"]
 
 [tool.setuptools]
 packages = ["app"]
