@@ -263,6 +263,32 @@ The viewer exposes Stick, Sphere, Line, Cross, and Ball-and-Stick styles. It
 does not use app authentication or the app worker. Open
 `notebooks/verify_md_3d.ipynb` for the notebook variant.
 
+### Run isolated NEB / CI-NEB MEP paths
+
+The app also accepts isolated-molecule NEB and climbing-image NEB runs through
+the separate [`ase-ts-mep-workflows`](https://github.com/kumaranu/ase-ts-mep-workflows)
+package. Install it into the app and worker environments:
+
+```bash
+python -m pip install -e '.[mep]'
+conda run --no-capture-output --prefix "$PWD/.rdock-env" \
+  python -m pip install \
+  'ase-ts-mep-workflows @ git+https://github.com/kumaranu/ase-ts-mep-workflows.git@9ea8c1685e8671c07bbbff0b38935866346321ed'
+```
+
+Reactant and product geometries must be separate single-frame XYZ structures
+with the same atom order and compatible charge/spin metadata. The EMT demo
+calculator is available without MACE for bounded local testing. A trusted MACE
+model can be uploaded by selecting the MACE calculator and model file; model
+loading is not a scientific or security validation.
+
+The UI provides path-image animation, a relative-energy profile with the
+highest-image marker, and NEB/CI-NEB residual convergence bars. A converged
+highest image is not evidence of a validated transition state, reaction
+mechanism, rate, or binding affinity. The workflow does not optimize endpoints,
+verify frequencies, run an IRC, include solvent or periodic treatment, or
+calculate free-energy barriers.
+
 Optional ADMET-AI predictions run locally with pretrained ADMET-AI models, not
 ChemDiscoveryML-trained weights. Install on Python 3.11 or 3.12 with
 `python -m pip install -e '.[admet]'`, then start the app with
