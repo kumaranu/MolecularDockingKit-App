@@ -281,6 +281,91 @@ def test_md_frame_svg_endpoint_renders(monkeypatch, tmp_path):
     assert "$$$$" in sdf_response.text
 
 
+def test_execute_mep_worker_with_emt(monkeypatch, tmp_path):
+    from app import worker
+
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    run = {
+        "id": "n" * 32,
+        "name": "hydrogen path",
+        "reactant_xyz": "1\nReactant\nH -1.0 0.0 0.0\n",
+        "product_xyz": "1\nProduct\nH 1.0 0.0 0.0\n",
+        "config": json.dumps({
+            "images": 5,
+            "fmax": 0.02,
+            "steps": 500,
+            "spring": 0.1,
+            "interpolation": "linear",
+            "climb": True,
+            "calculator": "emt",
+            "model_b64": None,
+        }),
+    }
+    result = worker.execute_mep(run)
+    assert result["workflow"] == "ASE NEB/CI-NEB minimum-energy path"
+    assert result["path_frames"] == 5
+    assert "relative_to_reactant_eV" in result["energies_csv"]
+    assert result["highest_image"] >= 0
+    assert set(result["output_sha256"]) == {"path_xyz", "energies_csv", "metadata"}
+
+
+def test_mep_availability_submit_history_and_artifacts(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    availability = client.get("/api/mep")
+    assert availability.status_code == 200
+    assert set(availability.json()) >= {"enabled", "available", "mace_available", "limitations"}
+
+    project = client.get("/api/projects").json()[0]
+    submitted = client.post(
+        f"/api/projects/{project['id']}/mep/runs",
+        json={
+            "name": "hydrogen transfer",
+            "reactant_xyz": "1\nReactant\nH -1.0 0.0 0.0\n",
+            "product_xyz": "1\nProduct\nH 1.0 0.0 0.0\n",
+            "images": 5,
+            "fmax": 0.05,
+            "steps": 50,
+            "spring": 0.1,
+            "interpolation": "linear",
+            "climb": True,
+            "calculator": "emt",
+            "model_b64": None,
+        },
+    )
+    assert submitted.status_code == 202
+    run_id = submitted.json()["id"]
+    runs = client.get(f"/api/projects/{project['id']}/mep/runs").json()
+    assert len(runs) == 1
+    assert runs[0]["id"] == run_id
+    assert runs[0]["config"]["images"] == 5
+
+    jobs.finish_mep_run(
+        run_id,
+        result={
+            "path_frames": 5,
+            "highest_image": 2,
+            "path_xyz": (
+                "1\nFrame 0\nH -1.0 0.0 0.0\n"
+                "1\nFrame 1\nH -0.5 0.0 0.0\n"
+                "1\nFrame 2\nH 0.0 0.0 0.0\n"
+                "1\nFrame 3\nH 0.5 0.0 0.0\n"
+                "1\nFrame 4\nH 1.0 0.0 0.0\n"
+            ),
+            "energies_csv": "image,energy_eV,relative_to_reactant_eV\n0,0,0\n1,1,1\n",
+            "metadata": {"stages": [], "converged": True},
+            "stages": [],
+            "limitations": [],
+        },
+    )
+    frame = client.get(f"/api/mep/runs/{run_id}/frame/2/xyz")
+    assert frame.status_code == 200
+    assert "H" in frame.text
+    energy = client.get(f"/api/mep/runs/{run_id}/energies")
+    assert energy.status_code == 200
+    assert "relative_to_reactant_eV" in energy.text
+
+
 def test_md_availability_and_run_history(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
@@ -395,6 +480,19 @@ def test_batch_validation_is_atomic(monkeypatch, tmp_path):
     assert client.post(url, json={"compounds": [good] * 2}).status_code == 202
     assert len(client.get("/api/projects/default/jobs").json()) == 9
     assert client.post("/api/projects/missing/docking/jobs", json={"compounds": [good]}).status_code == 404
+
+
+def test_mep_viewer_controls_and_graphs_are_present():
+    html = client.get("/static/index.html").text
+    script = client.get("/static/app.js").text
+    assert 'id="mep-reactant"' in html
+    assert 'id="mep-product"' in html
+    assert 'id="mep-climb"' in html
+    assert 'id="mep-energy-chart"' in html
+    assert 'id="mep-convergence-chart"' in html
+    assert "drawMepEnergyChart" in script
+    assert "drawMepConvergenceChart" in script
+    assert "splitXyzFrames" in script
 
 
 def test_md_viewer_uses_explicit_frames_and_ready_status():
