@@ -1,0 +1,5 @@
+{
+  "git.allowForcePush": false,
+  "git.confirmSync": true,
+  "git.enableCommitSigning": false
+}
