@@ -1,5 +1,9 @@
 {
   "git.allowForcePush": false,
   "git.confirmSync": true,
-  "git.enableCommitSigning": false
+  "git.enableCommitSigning": false,
+  "terminal.integrated.env.linux": {
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8"
+  }
 }
