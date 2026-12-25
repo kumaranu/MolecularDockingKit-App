@@ -841,8 +841,9 @@ async function showMdFrame3D(runId, frameIndex, renderToken) {
     } else {
       mdViewer.setStyle({}, { stick: { colorscheme: "cyanCarbon", radius: 0.16 } });
     }
-    mdViewer.zoomTo();
     mdViewer.resize();
+    mdViewer.zoomTo();
+    mdViewer.zoom(2.5);
     mdViewer.setClickable({}, true, (atom) => {
       if (!atom) return;
       const atomIndex = Number.isInteger(atom.index)
