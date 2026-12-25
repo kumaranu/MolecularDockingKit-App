@@ -418,6 +418,19 @@ def test_md_viewer_uses_explicit_frames_and_ready_status():
     assert '/frame/${frameIndex}/svg' in script
 
 
+def test_ci_workflow_is_test_only_and_scoped_to_main():
+    from pathlib import Path
+
+    workflow = (Path(__file__).resolve().parents[1] / ".github" / "workflows" / "tests.yml").read_text(
+        encoding="utf-8"
+    )
+    assert "branches:\n      - main" in workflow
+    assert "pull_request:" in workflow
+    assert "gh pr merge" not in workflow
+    assert "merge_queue" not in workflow
+    assert "auto-merge" not in workflow
+
+
 def test_local_deploy_health_check_accepts_account_required_api():
     from pathlib import Path
 
