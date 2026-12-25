@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import io
+import json
 import logging
 import math
 import os
@@ -87,6 +88,20 @@ class MDRunRequest(BaseModel):
     seed: int = Field(default=42, ge=0, le=2**31 - 1)
 
 
+class MEPRunRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    reactant_xyz: str = Field(min_length=1)
+    product_xyz: str = Field(min_length=1)
+    images: int = Field(default=7, ge=3, le=31)
+    fmax: float = Field(default=0.05, gt=0, le=10)
+    steps: int = Field(default=500, ge=1, le=5000)
+    spring: float = Field(default=0.1, gt=0, le=10)
+    interpolation: Literal["linear", "idpp"] = "linear"
+    climb: bool = True
+    calculator: Literal["emt", "mace"] = "emt"
+    model_b64: str | None = None
+
+
 class CustomTargetRequest(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     receptor: str = Field(min_length=1)
@@ -100,6 +115,26 @@ class CustomTargetRequest(BaseModel):
 def require_local_jobs() -> None:
     if os.environ.get("MDK_ENABLE_LOCAL_JOBS") != "1":
         raise HTTPException(503, "Local docking is disabled. See the README for setup.")
+
+
+def split_xyz_frames(path_xyz: str) -> list[str]:
+    lines = path_xyz.strip().splitlines()
+    frames = []
+    index = 0
+    while index < len(lines):
+        if not lines[index].strip():
+            index += 1
+            continue
+        try:
+            atom_count = int(lines[index].strip())
+        except ValueError as exc:
+            raise HTTPException(422, "The MEP path is not valid XYZ data.") from exc
+        end = index + atom_count + 2
+        if end > len(lines):
+            raise HTTPException(422, "The MEP path contains an incomplete XYZ frame.")
+        frames.append("\n".join(lines[index:end]) + "\n")
+        index = end
+    return frames
 
 
 if not auth.account_mode():
@@ -147,6 +182,81 @@ def md_availability() -> dict:
             "MMFF94 and default settings require scientific review.",
         ],
     }
+
+
+@app.get("/api/mep")
+def mep_availability() -> dict:
+    try:
+        import ase_ts_mep_workflows  # noqa: F401
+        available = True
+    except ImportError:
+        available = False
+    try:
+        import mace  # noqa: F401
+        mace_available = True
+    except ImportError:
+        mace_available = False
+    return {
+        "enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
+        "available": available,
+        "mace_available": mace_available,
+        "limitations": [
+            "Isolated-system NEB/CI-NEB only.",
+            "Endpoints are not optimized or vibrationally verified by this workflow.",
+            "Convergence is not proof of a transition state or validated reaction barrier.",
+        ],
+    }
+
+
+@app.post("/api/projects/{project_id}/mep/runs", status_code=202)
+def submit_mep_run(project_id: str, request: MEPRunRequest) -> dict:
+    require_local_jobs()
+    if request.calculator == "mace" and not request.model_b64:
+        raise HTTPException(422, "A trusted MACE model file is required for MACE calculations.")
+    model_b64 = None
+    if request.model_b64:
+        try:
+            model_b64 = base64.b64decode(request.model_b64, validate=True).decode("latin1")
+        except Exception as exc:
+            raise HTTPException(422, "The MACE model file could not be decoded.") from exc
+    config = {
+        "images": request.images,
+        "fmax": request.fmax,
+        "steps": request.steps,
+        "spring": request.spring,
+        "interpolation": request.interpolation,
+        "climb": request.climb,
+        "calculator": request.calculator,
+        "model_b64": model_b64,
+    }
+    try:
+        run_id = jobs.create_mep_run(
+            project_id,
+            request.name,
+            request.reactant_xyz,
+            request.product_xyz,
+            config,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except jobs.DailyJobLimitExceeded as exc:
+        raise HTTPException(429, str(exc)) from exc
+    return {"id": run_id, "status": "queued"}
+
+
+@app.get("/api/projects/{project_id}/mep/runs")
+def mep_runs(project_id: str) -> list[dict]:
+    require_local_jobs()
+    return jobs.list_mep_runs(project_id)
+
+
+@app.get("/api/mep/runs/{run_id}")
+def mep_run(run_id: str) -> dict:
+    require_local_jobs()
+    run = jobs.get_mep_run(run_id)
+    if run is None:
+        raise HTTPException(404, "MEP run not found.")
+    return run
 
 
 @app.post("/api/projects/{project_id}/md/runs", status_code=202)
@@ -277,6 +387,73 @@ def md_frame_sdf(run_id: str, frame_index: int) -> Response:
     return Response(
         sdf,
         media_type="chemical/x-mdl-sdfile",
+        headers={"Cache-Control": "private, max-age=3600"},
+    )
+
+
+@app.get("/api/mep/runs/{run_id}/path")
+def mep_path(run_id: str) -> Response:
+    require_local_jobs()
+    run = jobs.get_mep_run_full(run_id)
+    if run is None or run["status"] != "completed":
+        raise HTTPException(404, "Completed MEP path not found.")
+    path_xyz = run["result"].get("path_xyz") if run["result"] else None
+    if not path_xyz:
+        raise HTTPException(404, "MEP path not found.")
+    return Response(
+        path_xyz,
+        media_type="chemical/x-xyz",
+        headers={"Content-Disposition": f'attachment; filename="mep-{run_id}-path.xyz"'},
+    )
+
+
+@app.get("/api/mep/runs/{run_id}/energies")
+def mep_energies(run_id: str) -> Response:
+    require_local_jobs()
+    run = jobs.get_mep_run_full(run_id)
+    if run is None or run["status"] != "completed":
+        raise HTTPException(404, "Completed MEP result not found.")
+    energies = run["result"].get("energies_csv") if run["result"] else None
+    if not energies:
+        raise HTTPException(404, "MEP energy data not found.")
+    return Response(
+        energies,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="mep-{run_id}-energies.csv"'},
+    )
+
+
+@app.get("/api/mep/runs/{run_id}/metadata")
+def mep_metadata(run_id: str) -> Response:
+    require_local_jobs()
+    run = jobs.get_mep_run_full(run_id)
+    if run is None or run["status"] != "completed":
+        raise HTTPException(404, "Completed MEP metadata not found.")
+    metadata = run["result"].get("metadata") if run["result"] else None
+    if not metadata:
+        raise HTTPException(404, "MEP metadata not found.")
+    return Response(
+        json.dumps(metadata),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="mep-{run_id}-metadata.json"'},
+    )
+
+
+@app.get("/api/mep/runs/{run_id}/frame/{frame_index}/xyz")
+def mep_frame_xyz(run_id: str, frame_index: int) -> Response:
+    require_local_jobs()
+    run = jobs.get_mep_run_full(run_id)
+    if run is None or run["status"] != "completed":
+        raise HTTPException(404, "Completed MEP path not found.")
+    path_xyz = run["result"].get("path_xyz") if run["result"] else None
+    if not path_xyz:
+        raise HTTPException(404, "MEP path not found.")
+    frames = split_xyz_frames(path_xyz)
+    if frame_index < 0 or frame_index >= len(frames):
+        raise HTTPException(404, "MEP path frame not found.")
+    return Response(
+        frames[frame_index],
+        media_type="chemical/x-xyz",
         headers={"Cache-Control": "private, max-age=3600"},
     )
 
