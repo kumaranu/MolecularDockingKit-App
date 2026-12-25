@@ -143,6 +143,15 @@ def connect() -> sqlite3.Connection:
             result TEXT, error TEXT
         )"""
     )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS mep_runs (
+            id TEXT PRIMARY KEY, project_id TEXT, name TEXT NOT NULL,
+            reactant_xyz TEXT NOT NULL, product_xyz TEXT NOT NULL,
+            config TEXT NOT NULL, status TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            result TEXT, error TEXT
+        )"""
+    )
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_submissions'").fetchone():
         db.execute("CREATE TABLE job_submissions (day TEXT PRIMARY KEY, count INTEGER NOT NULL)")
         db.execute(
@@ -334,6 +343,19 @@ def delete_account_record(kind: str, identifier: str) -> bool:
                 shutil.rmtree(path)
             db.execute("DELETE FROM md_runs WHERE id = ?", (identifier,))
             return True
+        if kind == "mep-runs":
+            run = db.execute(
+                "SELECT status FROM mep_runs WHERE id = ?", (identifier,)
+            ).fetchone()
+            if run is None:
+                return False
+            if run["status"] not in {"completed", "failed"}:
+                raise AccountDataConflict("Queued or running MEP runs cannot be deleted.")
+            path = _job_directory_for_deletion("mep-runs", identifier)
+            if path is not None:
+                shutil.rmtree(path)
+            db.execute("DELETE FROM mep_runs WHERE id = ?", (identifier,))
+            return True
         if kind == "targets":
             if not db.execute("SELECT 1 FROM custom_targets WHERE id = ?", (identifier,)).fetchone():
                 return False
@@ -368,7 +390,7 @@ def account_storage_bytes() -> int:
     root = data_dir()
     paths = [root / name for name in (
         "jobs.sqlite3", "jobs.sqlite3-wal", "jobs.sqlite3-shm", "jobs.sqlite3-journal",
-        "jobs", "batches", "target-inputs",
+        "jobs", "batches", "target-inputs", "md-runs", "mep-runs",
     )]
     total = 0
     while paths:
@@ -536,6 +558,46 @@ def create_md_run(
     return run_id
 
 
+def create_mep_run(
+    project_id: str,
+    name: str,
+    reactant_xyz: str,
+    product_xyz: str,
+    config: dict,
+) -> str:
+    run_id = uuid.uuid4().hex
+    with closing(connect()) as db, db:
+        project = db.execute(
+            "SELECT id FROM projects WHERE id = ?", (project_id,)
+        ).fetchone()
+        if project is None:
+            raise LookupError("Project not found.")
+        if os.environ.get("MDK_LOCAL_ACCOUNT") == "1":
+            submitted, _ = _daily_job_usage(db)
+            if submitted + 1 > ACCOUNT_DAILY_JOB_LIMIT:
+                raise DailyJobLimitExceeded(
+                    f"Daily limit of {ACCOUNT_DAILY_JOB_LIMIT} docking and workflow jobs would be exceeded; it resets at midnight UTC."
+                )
+        db.execute(
+            """INSERT INTO mep_runs
+               (id, project_id, name, reactant_xyz, product_xyz, config, status)
+               VALUES (?, ?, ?, ?, ?, ?, 'queued')""",
+            (
+                run_id,
+                project_id,
+                name,
+                reactant_xyz,
+                product_xyz,
+                json.dumps(config),
+            ),
+        )
+        db.execute(
+            """INSERT INTO job_submissions (day, count) VALUES (date('now'), 1)
+               ON CONFLICT(day) DO UPDATE SET count = count + 1"""
+        )
+    return run_id
+
+
 def list_md_runs(project_id: str) -> list[dict]:
     with closing(connect()) as db:
         rows = db.execute(
@@ -554,6 +616,29 @@ def list_md_runs(project_id: str) -> list[dict]:
                 key: value
                 for key, value in result.items()
                 if key not in {"trajectory_sdf", "final_sdf", "energies_csv"}
+            }
+        run["result"] = result
+        runs.append(run)
+    return runs
+
+
+def list_mep_runs(project_id: str) -> list[dict]:
+    with closing(connect()) as db:
+        rows = db.execute(
+            """SELECT id, project_id, name, config, status, created_at, result, error
+               FROM mep_runs WHERE project_id = ? ORDER BY rowid DESC""",
+            (project_id,),
+        ).fetchall()
+    runs = []
+    for row in rows:
+        run = dict(row)
+        run["config"] = json.loads(run["config"])
+        result = json.loads(run["result"]) if run["result"] else None
+        if result is not None:
+            result = {
+                key: value
+                for key, value in result.items()
+                if key not in {"path_xyz", "path_sdf", "energies_csv", "neb_log", "climb_log"}
             }
         run["result"] = result
         runs.append(run)
@@ -591,6 +676,68 @@ def get_md_run_full(run_id: str) -> dict | None:
     run["config"] = json.loads(run["config"])
     run["result"] = json.loads(run["result"]) if run["result"] else None
     return run
+
+
+def get_mep_run(run_id: str) -> dict | None:
+    with closing(connect()) as db:
+        row = db.execute("SELECT * FROM mep_runs WHERE id = ?", (run_id,)).fetchone()
+    if row is None:
+        return None
+    run = dict(row)
+    run["config"] = json.loads(run["config"])
+    result = json.loads(run["result"]) if run["result"] else None
+    if result is not None:
+        result = {
+            key: value
+            for key, value in result.items()
+            if key not in {"path_xyz", "energies_csv", "neb_log", "climb_log"}
+        }
+    run["result"] = result
+    return run
+
+
+def get_mep_run_full(run_id: str) -> dict | None:
+    with closing(connect()) as db:
+        row = db.execute("SELECT * FROM mep_runs WHERE id = ?", (run_id,)).fetchone()
+    if row is None:
+        return None
+    run = dict(row)
+    run["config"] = json.loads(run["config"])
+    run["result"] = json.loads(run["result"]) if run["result"] else None
+    return run
+
+
+def claim_mep_run() -> dict | None:
+    with closing(connect()) as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT * FROM mep_runs WHERE status = 'queued' ORDER BY rowid LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        db.execute("UPDATE mep_runs SET status = 'running' WHERE id = ?", (row["id"],))
+        return dict(row)
+
+
+def finish_mep_run(run_id: str, *, result: dict | None = None, error: str | None = None) -> None:
+    with closing(connect()) as db, db:
+        db.execute(
+            "UPDATE mep_runs SET status = ?, result = ?, error = ? WHERE id = ?",
+            (
+                "failed" if error else "completed",
+                json.dumps(result) if result is not None else None,
+                error,
+                run_id,
+            ),
+        )
+
+
+def fail_interrupted_mep_runs() -> None:
+    with closing(connect()) as db, db:
+        db.execute(
+            "UPDATE mep_runs SET status = 'failed', error = 'Worker stopped before this MEP run completed.' "
+            "WHERE status = 'running'"
+        )
 
 
 def claim_md_run() -> dict | None:
