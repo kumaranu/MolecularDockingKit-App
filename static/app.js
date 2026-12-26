@@ -1635,6 +1635,12 @@ async function runMEP() {
     const reactant = byId("mep-reactant").value;
     const product = byId("mep-product").value;
     if (!reactant.trim() || !product.trim()) throw new Error("Both reactant and product XYZ are required.");
+    const fmaxInput = byId("mep-fmax");
+    const fmax = Number(fmaxInput.value);
+    if (!Number.isFinite(fmax) || fmax <= 0) {
+      fmaxInput.value = "0.05";
+      throw new Error("Fmax must be greater than zero. It was reset to 0.05 eV/Angstrom.");
+    }
     const calculator = byId("mep-calculator").value;
     let model_b64 = null;
     if (calculator === "mace") {
@@ -1654,7 +1660,7 @@ async function runMEP() {
         reactant_xyz: reactant,
         product_xyz: product,
         images: Number(byId("mep-images").value),
-        fmax: Number(byId("mep-fmax").value),
+        fmax,
         steps: Number(byId("mep-steps").value),
         spring: Number(byId("mep-spring").value),
         interpolation: byId("mep-interpolation").value,
