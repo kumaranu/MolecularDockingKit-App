@@ -138,6 +138,10 @@ H   0.75  0.0  0.0
         <label class="checkbox"><input id="mep-climb" type="checkbox" checked> Run CI-NEB climbing stage</label>
         <div class="analysis-footer"><span id="mep-availability" class="target-intro">Checking TS/MEP availability…</span><button id="run-mep" class="secondary-button" type="button" disabled>Run NEB / CI-NEB →</button></div>
         <div id="mep-status" role="status" aria-live="polite"></div>
+        <div id="mep-error" class="mep-error-panel" hidden>
+          <div class="mep-error-heading"><strong>MEP run failed</strong><button id="download-mep-error" class="secondary-button" type="button">↓ Error log</button></div>
+          <pre id="mep-error-log"></pre>
+        </div>
         <div class="section-header nested-disclosure"><div><h3>MEP runs</h3><p>Path animations, energy profile, and convergence history.</p></div><button id="refresh-mep" class="secondary-button" type="button" disabled>Refresh</button></div>
         <div id="mep-history-status" role="status"></div>
         <div class="table-wrap"><table class="job-table"><thead><tr><th>NAME</th><th>STATUS</th><th>IMAGES</th><th>HIGHEST IMAGE</th><th>CREATED (UTC)</th><th></th></tr></thead><tbody id="mep-history"></tbody></table></div>

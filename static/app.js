@@ -650,15 +650,32 @@ async function refreshMepRuns() {
 async function showMepRun(runId) {
   selectedMepRunId = runId;
   byId("mep-result").hidden = true;
+  byId("mep-error").hidden = true;
   try {
     const run = await requestJson(`/api/mep/runs/${runId}`);
     if (run.status !== "completed") {
       mepSelectedRunStatus = run.status;
       byId("mep-history-status").textContent =
         run.status === "failed" ? `MEP failed: ${run.error}` : `MEP status: ${run.status}`;
+      byId("mep-error").hidden = false;
+      byId("mep-error-log").textContent = "Loading error log…";
+      byId("download-mep-error").onclick = () => {
+        window.location.href = `/api/mep/runs/${runId}/error-log`;
+      };
+      try {
+        const errorResponse = await fetch(`/api/mep/runs/${runId}/error-log`);
+        if (errorResponse.ok) {
+          byId("mep-error-log").textContent = await errorResponse.text();
+        } else {
+          byId("mep-error-log").textContent = run.error || "No error log is available.";
+        }
+      } catch (error) {
+        byId("mep-error-log").textContent = run.error || error.message;
+      }
       return;
     }
     mepSelectedRunStatus = "completed";
+    byId("mep-error").hidden = true;
     byId("mep-summary").textContent =
       `${run.name} · ${run.result.path_frames} path image(s) · highest image ${run.result.highest_image}`;
     renderMetadata("mep-provenance", [

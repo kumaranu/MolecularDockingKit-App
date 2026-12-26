@@ -445,6 +445,35 @@ def mep_metadata(run_id: str) -> Response:
     )
 
 
+@app.get("/api/mep/runs/{run_id}/error-log")
+def mep_error_log(run_id: str) -> Response:
+    require_local_jobs()
+    run = jobs.get_mep_run_full(run_id)
+    if run is None:
+        raise HTTPException(404, "MEP run not found.")
+    sections = [f"MEP run: {run_id}", f"Status: {run['status']}"]
+    if run.get("error"):
+        sections.append(f"\nWorker error:\n{run['error']}")
+    result = run.get("result") if run["result"] else None
+    if result and result.get("error_log"):
+        sections.append(f"\nWorker traceback:\n{result['error_log']}")
+    workdir = jobs.data_dir() / "mep-runs" / run_id
+    if workdir.is_dir():
+        sections.append(f"\nStored run directory:\n{workdir}")
+        for name in ("error.log", "neb.log", "climb.log", "metadata.json"):
+            path = workdir / "neb-output" / name
+            if not path.is_file():
+                path = workdir / name
+            if path.is_file():
+                sections.append(f"\n--- {name} ---\n{path.read_text(encoding='utf-8', errors='replace')}")
+    text = "\n".join(sections).strip() + "\n"
+    return Response(
+        text,
+        media_type="text/plain",
+        headers={"Content-Disposition": f'attachment; filename="mep-{run_id}-error.log"'},
+    )
+
+
 @app.get("/api/mep/runs/{run_id}/frame/{frame_index}/xyz")
 def mep_frame_xyz(run_id: str, frame_index: int) -> Response:
     require_local_jobs()

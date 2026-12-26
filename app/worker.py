@@ -18,6 +18,7 @@ import sys
 import tempfile
 import time
 import resource
+import traceback
 from pathlib import Path
 
 from rdkit import Chem, rdBase
@@ -276,7 +277,7 @@ def rbdock_command(docking_seed: int | None) -> list[str]:
     return command
 
 
-def execute_mep(run: dict) -> dict:
+def _execute_mep(run: dict) -> dict:
     try:
         from ase_ts_mep_workflows import NEBConfig, read_endpoint, run_neb
         from ase.calculators.emt import EMT
@@ -385,6 +386,22 @@ def execute_mep(run: dict) -> dict:
             "metadata": hashlib.sha256(result.metadata.read_bytes()).hexdigest(),
         },
     }
+
+
+def execute_mep(run: dict) -> dict:
+    workdir = jobs.data_dir() / "mep-runs" / run["id"]
+    workdir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        return _execute_mep(run)
+    except BaseException as exc:
+        workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        log = workdir / "error.log"
+        log.write_text(
+            f"{type(exc).__name__}: {str(exc) or type(exc).__name__}\n\n"
+            f"{traceback.format_exc()}",
+            encoding="utf-8",
+        )
+        raise
 
 
 def execute_md(run: dict) -> dict:
@@ -633,7 +650,11 @@ def execute_mep_with_timeout(run: dict, workspace: str, timeout: float) -> dict:
         result_file.seek(0)
         response = json.load(result_file)
         if process.returncode != 0:
-            raise RuntimeError(response.get("error", f"MEP subprocess failed (exit {process.returncode})."))
+            detail = response.get("error", f"MEP subprocess failed (exit {process.returncode}).")
+            tb = response.get("traceback")
+            if tb:
+                detail = f"{detail}\n\nSubprocess traceback:\n{tb}"
+            raise RuntimeError(detail)
         if not isinstance(response.get("result"), dict):
             raise RuntimeError("MEP subprocess returned an invalid result.")
         result = response["result"]
@@ -740,7 +761,13 @@ def main() -> None:
                 json.dump({"result": result}, result_file)
             except Exception as exc:
                 logger.exception("Docking subprocess failed")
-                json.dump({"error": str(exc) or type(exc).__name__}, result_file)
+                json.dump(
+                    {
+                        "error": str(exc) or type(exc).__name__,
+                        "traceback": traceback.format_exc(),
+                    },
+                    result_file,
+                )
                 raise SystemExit(1) from exc
         return
     timeout_value = os.environ.get("MDK_JOB_TIMEOUT_SECONDS")
@@ -833,12 +860,24 @@ def main() -> None:
                             jobs.finish_mep_run(
                                 mep_run["id"],
                                 error=f"MEP job exceeded its {job_timeout}-second time limit.",
+                                result={
+                                    "error_log": (
+                                        f"MEP job exceeded its {job_timeout}-second time limit.\n"
+                                        "Check var/mep-runs/<run-id>/ for partial NEB logs and artifacts.\n"
+                                    ),
+                                },
                             )
                         except Exception as exc:
                             logger.exception("MEP job %s failed", mep_run["id"])
                             jobs.finish_mep_run(
                                 mep_run["id"],
                                 error=str(exc) or type(exc).__name__,
+                                result={
+                                    "error_log": (
+                                        f"{type(exc).__name__}: {str(exc) or type(exc).__name__}\n\n"
+                                        f"{traceback.format_exc()}"
+                                    ),
+                                },
                             )
                         else:
                             jobs.finish_mep_run(mep_run["id"], result=result)

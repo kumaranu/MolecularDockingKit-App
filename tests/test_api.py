@@ -385,6 +385,42 @@ def test_mep_availability_submit_history_and_artifacts(monkeypatch, tmp_path):
     assert "relative_to_reactant_eV" in energy.text
 
 
+def test_failed_mep_error_log_is_downloadable(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    project = jobs.create_project("MEP errors", "3sxr")["id"]
+    run_id = jobs.create_mep_run(
+        project,
+        "failed mace run",
+        "1\nReactant\nH -1 0 0\n",
+        "1\nProduct\nH 1 0 0\n",
+        {
+            "images": 5,
+            "fmax": 0.05,
+            "steps": 50,
+            "spring": 0.1,
+            "interpolation": "linear",
+            "climb": True,
+            "calculator": "mace",
+            "model_b64": None,
+        },
+    )
+    jobs.finish_mep_run(
+        run_id,
+        error="MACE model initialization failed",
+        result={"error_log": "RuntimeError: MACE model initialization failed\n\nTraceback:\nMACE test traceback\n"},
+    )
+    workdir = tmp_path / "mep-runs" / run_id / "neb-output"
+    workdir.mkdir(parents=True)
+    (workdir / "neb.log").write_text("partial NEB diagnostic\n", encoding="utf-8")
+    response = client.get(f"/api/mep/runs/{run_id}/error-log")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain")
+    assert "MACE model initialization failed" in response.text
+    assert "MACE test traceback" in response.text
+    assert "partial NEB diagnostic" in response.text
+
+
 def test_md_availability_and_run_history(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
@@ -512,6 +548,8 @@ def test_mep_viewer_controls_and_graphs_are_present():
     assert 'id="mep-climb"' in html
     assert 'id="mep-energy-chart"' in html
     assert 'id="mep-convergence-chart"' in html
+    assert 'id="mep-error"' in html
+    assert 'id="download-mep-error"' in html
     assert "drawMepEnergyChart" in script
     assert "drawMepConvergenceChart" in script
     assert "splitXyzFrames" in script
