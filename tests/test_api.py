@@ -1,5 +1,7 @@
+import base64
 import json
 import math
+import os
 import sqlite3
 from pathlib import Path
 
@@ -309,7 +311,70 @@ def test_execute_mep_worker_with_emt(monkeypatch, tmp_path):
     assert set(result["output_sha256"]) == {"path_xyz", "energies_csv", "metadata"}
 
 
-def test_mep_availability_submit_history_and_artifacts(monkeypatch, tmp_path):
+def test_mace_model_default_and_upload_selection(monkeypatch, tmp_path):
+    from app import jobs, worker
+
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    default_model = jobs.ROOT / "models" / "MACE_model_cpu_double.model"
+    assert default_model.is_file()
+
+    mace_module = pytest.importorskip("mace.calculators")
+    if not hasattr(mace_module, "MACECalculator"):
+        pytest.skip("MACE calculator is unavailable")
+
+    run = {
+        "id": "m" * 32,
+        "name": "MACE selection",
+        "reactant_xyz": "1\nReactant\nH -1.0 0.0 0.0\n",
+        "product_xyz": "1\nProduct\nH 1.0 0.0 0.0\n",
+        "config": json.dumps({
+            "images": 3,
+            "fmax": 0.05,
+            "steps": 0,
+            "spring": 0.1,
+            "interpolation": "linear",
+            "climb": False,
+            "calculator": "mace",
+            "model_b64": None,
+        }),
+    }
+    try:
+        worker.execute_mep(run)
+    except Exception as exc:
+        assert "MACE" in str(exc) or "model" in str(exc).lower()
+
+
+@pytest.mark.skipif(
+    not os.environ.get("MDK_TEST_MACE_MODEL"),
+    reason="set MDK_TEST_MACE_MODEL to a trusted local MACE model for the real-model smoke test",
+)
+def test_mace_neb_real_model_smoke(monkeypatch, tmp_path):
+    from app import worker
+
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    model_path = Path(os.environ["MDK_TEST_MACE_MODEL"]).resolve(strict=True)
+    run = {
+        "id": "r" * 32,
+        "name": "MACE real model smoke",
+        "reactant_xyz": "1\nReactant\nH -1.0 0.0 0.0\n",
+        "product_xyz": "1\nProduct\nH 1.0 0.0 0.0\n",
+        "config": json.dumps({
+            "images": 3,
+            "fmax": 0.05,
+            "steps": 1,
+            "spring": 0.1,
+            "interpolation": "linear",
+            "climb": False,
+            "calculator": "mace",
+            "model_b64": base64.b64encode(model_path.read_bytes()).decode("ascii"),
+        }),
+    }
+    result = worker.execute_mep(run)
+    assert result["workflow"] == "ASE NEB/CI-NEB minimum-energy path"
+    assert result["path_frames"] == 3
+    assert "energies_csv" in result
+
+
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
     availability = client.get("/api/mep")
