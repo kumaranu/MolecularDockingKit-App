@@ -25,6 +25,7 @@ let mepPlaying = null;
 let mepViewer = null;
 let mepFrameRenderToken = 0;
 let mepFrameCache = [];
+let mepSelectedRunStatus = null;
 let mdViewer = null;
 let mdFrames = [];
 let mdFrameIndex = 0;
@@ -298,14 +299,6 @@ async function showDockingPose(pose, jobId, projectId, targetId) {
   status.textContent = "Loading predicted pose…";
   try {
     if (!window.$3Dmol) throw new Error("3D viewer library could not be loaded.");
-    let xyz = mepFrameCache[frameIndex];
-    if (!xyz) {
-      const response = await fetch(`/api/mep/runs/${runId}/frame/${frameIndex}/xyz`);
-      if (!response.ok) throw new Error("The MEP frame could not be loaded.");
-      xyz = await response.text();
-      mepFrameCache[frameIndex] = xyz;
-    }
-    if (renderToken !== mepFrameRenderToken) return;
     const response = await fetch(`/api/docking/jobs/${jobId}/receptor`);
     if (!response.ok) throw new Error("Reference structure could not be loaded.");
     const receptor = await response.text();
@@ -640,6 +633,15 @@ async function refreshMepRuns() {
     byId("mep-history-status").textContent = mepRuns.length
       ? `${mepRuns.length} MEP run(s).`
       : "No MEP runs in this project yet.";
+    if (selectedMepRunId) {
+      const selected = mepRuns.find((run) => run.id === selectedMepRunId);
+      if (selected && selected.status !== mepSelectedRunStatus) {
+        mepSelectedRunStatus = selected.status;
+        if (selected.status === "completed" || selected.status === "failed") {
+          showMepRun(selectedMepRunId);
+        }
+      }
+    }
   } catch (error) {
     byId("mep-history-status").textContent = `Could not load MEP runs: ${error.message}`;
   }
@@ -651,10 +653,12 @@ async function showMepRun(runId) {
   try {
     const run = await requestJson(`/api/mep/runs/${runId}`);
     if (run.status !== "completed") {
+      mepSelectedRunStatus = run.status;
       byId("mep-history-status").textContent =
         run.status === "failed" ? `MEP failed: ${run.error}` : `MEP status: ${run.status}`;
       return;
     }
+    mepSelectedRunStatus = "completed";
     byId("mep-summary").textContent =
       `${run.name} · ${run.result.path_frames} path image(s) · highest image ${run.result.highest_image}`;
     renderMetadata("mep-provenance", [
@@ -744,6 +748,14 @@ async function showMepFrame(runId, frameIndex) {
     `Image ${frameIndex} of ${Math.max(0, mepFrames.length - 1)}`;
   try {
     if (!window.$3Dmol) throw new Error("3D viewer library could not be loaded.");
+    let xyz = mepFrameCache[frameIndex];
+    if (!xyz) {
+      const response = await fetch(`/api/mep/runs/${runId}/frame/${frameIndex}/xyz`);
+      if (!response.ok) throw new Error("The MEP frame could not be loaded.");
+      xyz = await response.text();
+      mepFrameCache[frameIndex] = xyz;
+    }
+    if (renderToken !== mepFrameRenderToken) return;
     if (!mepViewer) {
       mepViewer = $3Dmol.createViewer(byId("mep-viewer"), {
         backgroundColor: "#f0f5f6",
