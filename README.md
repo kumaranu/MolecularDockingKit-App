@@ -279,8 +279,10 @@ conda run --no-capture-output --prefix "$PWD/.rdock-env" \
 Reactant and product geometries must be separate single-frame XYZ structures
 with the same atom order and compatible charge/spin metadata. The EMT demo
 calculator is available without MACE for bounded local testing. A trusted MACE
-model can be uploaded by selecting the MACE calculator and model file; model
-loading is not a scientific or security validation.
+model is reused from `models/MACE_model_cpu_double.model` by default. Select
+the MACE calculator and optionally upload a replacement model to override the
+server default. Set `MDK_MACE_MODEL` to use another absolute server model path.
+Model loading is not a scientific or security validation.
 
 The UI provides path-image animation, a relative-energy profile with the
 highest-image marker, and NEB/CI-NEB residual convergence bars. A converged

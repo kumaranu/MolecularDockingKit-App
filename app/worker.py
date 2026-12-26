@@ -300,8 +300,6 @@ def execute_mep(run: dict) -> dict:
     calculator_metadata = {"calculator": calculator_name}
     if calculator_name == "mace":
         model_b64 = config_values.get("model_b64")
-        if not model_b64:
-            raise RuntimeError("A MACE model is required for MACE NEB calculations.")
         try:
             from mace.calculators import MACECalculator
         except ImportError as exc:
@@ -309,7 +307,17 @@ def execute_mep(run: dict) -> dict:
                 "MACE is unavailable. Install the MACE dependencies in the worker environment."
             ) from exc
         model_path = workdir / "trusted.model"
-        model_path.write_bytes(model_b64.encode("latin1"))
+        if model_b64:
+            model_path.write_bytes(model_b64.encode("latin1"))
+        else:
+            model_path_env = os.environ.get("MDK_MACE_MODEL")
+            default_model = Path(model_path_env) if model_path_env else jobs.ROOT / "models" / "MACE_model_cpu_double.model"
+            default_model = default_model.resolve()
+            if not default_model.is_file():
+                raise RuntimeError(
+                    "No MACE model override was uploaded and the server default MACE model is missing."
+                )
+            shutil.copyfile(default_model, model_path)
         calculator = MACECalculator(model_paths=[str(model_path)], device="cpu", default_dtype="float64")
         calculator_metadata.update({
             "model_sha256": hashlib.sha256(model_path.read_bytes()).hexdigest(),

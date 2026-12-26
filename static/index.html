@@ -133,7 +133,7 @@ H  -0.75  0.0  0.0
 H   0.75  0.0  0.0
 </textarea>
           </label>
-          <label>MACE model <input id="mep-model" type="file" accept=".model,.pt,.pth,.tar"></label>
+          <label id="mep-model-label" hidden>Optional MACE override <input id="mep-model" type="file" accept=".model,.pt,.pth,.tar"></label>
         </div>
         <label class="checkbox"><input id="mep-climb" type="checkbox" checked> Run CI-NEB climbing stage</label>
         <div class="analysis-footer"><span id="mep-availability" class="target-intro">Checking TS/MEP availability…</span><button id="run-mep" class="secondary-button" type="button" disabled>Run NEB / CI-NEB →</button></div>

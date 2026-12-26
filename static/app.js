@@ -1621,9 +1621,10 @@ async function runMEP() {
     let model_b64 = null;
     if (calculator === "mace") {
       const file = byId("mep-model").files[0];
-      if (!file) throw new Error("Choose a trusted MACE model file.");
-      const bytes = await file.arrayBuffer();
-      model_b64 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+      if (file) {
+        const bytes = await file.arrayBuffer();
+        model_b64 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+      }
     }
     setProjectBusy(true);
     byId("mep-status").textContent = "Submitting NEB / CI-NEB run…";
@@ -1853,7 +1854,7 @@ async function initialize() {
     if (!mepResponse.ok) throw new Error("Could not check TS/MEP availability.");
     const mepAvailability = await mepResponse.json();
     byId("mep-availability").textContent = mepAvailability.enabled
-      ? `ASE NEB/CI-NEB enabled · MACE ${mepAvailability.mace_available ? "available" : "not installed"}`
+      ? `ASE NEB/CI-NEB enabled · MACE ${mepAvailability.default_mace_model_available ? "default model available" : mepAvailability.mace_available ? "available; no default model" : "not installed"}`
       : mepAvailability.available
         ? "TS/MEP disabled · enable local jobs"
         : "Disabled · install the ase-ts-mep-workflows package";
@@ -1872,6 +1873,9 @@ byId("download").addEventListener("click", downloadResult);
 byId("dock").addEventListener("click", runDocking);
 byId("run-mep").addEventListener("click", runMEP);
 byId("refresh-mep").addEventListener("click", refreshMepRuns);
+byId("mep-calculator").addEventListener("change", (event) => {
+  byId("mep-model-label").hidden = event.target.value !== "mace";
+});
 byId("run-md").addEventListener("click", runMD);
 byId("refresh-md").addEventListener("click", refreshMdRuns);
 byId("mep-play").addEventListener("click", () => {

@@ -315,6 +315,7 @@ def test_mep_availability_submit_history_and_artifacts(monkeypatch, tmp_path):
     availability = client.get("/api/mep")
     assert availability.status_code == 200
     assert set(availability.json()) >= {"enabled", "available", "mace_available", "limitations"}
+    assert "default_mace_model_available" in availability.json()
 
     project = client.get("/api/projects").json()[0]
     submitted = client.post(
@@ -339,6 +340,24 @@ def test_mep_availability_submit_history_and_artifacts(monkeypatch, tmp_path):
     assert len(runs) == 1
     assert runs[0]["id"] == run_id
     assert runs[0]["config"]["images"] == 5
+
+    mace_submitted = client.post(
+        f"/api/projects/{project['id']}/mep/runs",
+        json={
+            "name": "mace default model",
+            "reactant_xyz": "1\nReactant\nH -1.0 0.0 0.0\n",
+            "product_xyz": "1\nProduct\nH 1.0 0.0 0.0\n",
+            "images": 5,
+            "fmax": 0.05,
+            "steps": 50,
+            "spring": 0.1,
+            "interpolation": "linear",
+            "climb": True,
+            "calculator": "mace",
+            "model_b64": None,
+        },
+    )
+    assert mace_submitted.status_code == 202
 
     jobs.finish_mep_run(
         run_id,
@@ -489,6 +508,7 @@ def test_mep_viewer_controls_and_graphs_are_present():
     assert 'id="mep-product"' in html
     assert "short H-H bond" in html
     assert "stretched H-H bond" in html
+    assert 'id="mep-model-label"' in html
     assert 'id="mep-climb"' in html
     assert 'id="mep-energy-chart"' in html
     assert 'id="mep-convergence-chart"' in html

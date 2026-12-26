@@ -196,10 +196,18 @@ def mep_availability() -> dict:
         mace_available = True
     except ImportError:
         mace_available = False
+    default_model = Path(
+        os.environ.get(
+            "MDK_MACE_MODEL",
+            str(ROOT / "models" / "MACE_model_cpu_double.model"),
+        )
+    ).resolve()
+    default_model_available = mace_available and default_model.is_file()
     return {
         "enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
         "available": available,
         "mace_available": mace_available,
+        "default_mace_model_available": default_model_available,
         "limitations": [
             "Isolated-system NEB/CI-NEB only.",
             "Endpoints are not optimized or vibrationally verified by this workflow.",
@@ -211,8 +219,6 @@ def mep_availability() -> dict:
 @app.post("/api/projects/{project_id}/mep/runs", status_code=202)
 def submit_mep_run(project_id: str, request: MEPRunRequest) -> dict:
     require_local_jobs()
-    if request.calculator == "mace" and not request.model_b64:
-        raise HTTPException(422, "A trusted MACE model file is required for MACE calculations.")
     model_b64 = None
     if request.model_b64:
         try:
