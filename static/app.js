@@ -23,6 +23,9 @@ let mepFrames = [];
 let mepFrameIndex = 0;
 let mepPlaying = null;
 let mepViewer = null;
+let mepFrameRenderToken = 0;
+let mepFrameCache = [];
+let mepSelectedRunStatus = null;
 let mdViewer = null;
 let mdFrames = [];
 let mdFrameIndex = 0;
@@ -630,6 +633,15 @@ async function refreshMepRuns() {
     byId("mep-history-status").textContent = mepRuns.length
       ? `${mepRuns.length} MEP run(s).`
       : "No MEP runs in this project yet.";
+    if (selectedMepRunId) {
+      const selected = mepRuns.find((run) => run.id === selectedMepRunId);
+      if (selected && selected.status !== mepSelectedRunStatus) {
+        mepSelectedRunStatus = selected.status;
+        if (selected.status === "completed" || selected.status === "failed") {
+          showMepRun(selectedMepRunId);
+        }
+      }
+    }
   } catch (error) {
     byId("mep-history-status").textContent = `Could not load MEP runs: ${error.message}`;
   }
@@ -641,10 +653,12 @@ async function showMepRun(runId) {
   try {
     const run = await requestJson(`/api/mep/runs/${runId}`);
     if (run.status !== "completed") {
+      mepSelectedRunStatus = run.status;
       byId("mep-history-status").textContent =
         run.status === "failed" ? `MEP failed: ${run.error}` : `MEP status: ${run.status}`;
       return;
     }
+    mepSelectedRunStatus = "completed";
     byId("mep-summary").textContent =
       `${run.name} · ${run.result.path_frames} path image(s) · highest image ${run.result.highest_image}`;
     renderMetadata("mep-provenance", [
@@ -706,6 +720,7 @@ async function loadMepPath(runId) {
     const run = await runResponse.json();
     mepFrames = splitXyzFrames(pathText);
     if (!mepFrames.length) throw new Error("The MEP path contains no readable frames.");
+    mepFrameCache = [];
     const range = byId("mep-frame");
     range.min = "0";
     range.max = String(mepFrames.length - 1);
@@ -726,28 +741,60 @@ async function loadMepPath(runId) {
 }
 
 async function showMepFrame(runId, frameIndex) {
+  const renderToken = ++mepFrameRenderToken;
   mepFrameIndex = frameIndex;
   byId("mep-frame").value = String(frameIndex);
   byId("mep-frame-status").textContent =
     `Image ${frameIndex} of ${Math.max(0, mepFrames.length - 1)}`;
   try {
     if (!window.$3Dmol) throw new Error("3D viewer library could not be loaded.");
+    let xyz = mepFrameCache[frameIndex];
+    if (!xyz) {
+      const response = await fetch(`/api/mep/runs/${runId}/frame/${frameIndex}/xyz`);
+      if (!response.ok) throw new Error("The MEP frame could not be loaded.");
+      xyz = await response.text();
+      mepFrameCache[frameIndex] = xyz;
+    }
+    if (renderToken !== mepFrameRenderToken) return;
     if (!mepViewer) {
       mepViewer = $3Dmol.createViewer(byId("mep-viewer"), {
         backgroundColor: "#f0f5f6",
       });
     }
     mepViewer.removeAllModels();
-    mepViewer.addModel(mepFrames[frameIndex], "xyz");
+    mepViewer.addModel(xyz, "xyz");
     mepViewer.setStyle({}, {
       stick: { radius: 0.18, colorscheme: "cyanCarbon" },
       sphere: { scale: 0.42, colorscheme: "cyanCarbon" },
     });
+    const model = mepViewer.getModel();
+    const atoms = model ? model.selectedAtoms({}) : [];
+    for (let first = 0; first < atoms.length; first++) {
+      for (let second = first + 1; second < atoms.length; second++) {
+        const a = atoms[first];
+        const b = atoms[second];
+        const distance = Math.sqrt(
+          (a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2,
+        );
+        if (distance <= 1.9) {
+          mepViewer.addLine({
+            dashed: false,
+            color: "#6d7e84",
+            start: { x: a.x, y: a.y, z: a.z },
+            end: { x: b.x, y: b.y, z: b.z },
+          });
+        }
+      }
+    }
     mepViewer.zoomTo();
     mepViewer.zoom(2.5);
     mepViewer.render();
+    byId("mep-fallback").style.display = "none";
+    byId("mep-viewer").style.display = "block";
   } catch (error) {
     byId("mep-fallback").textContent = error.message;
+    byId("mep-fallback").style.display = "grid";
+    byId("mep-viewer").style.display = "none";
   }
   if (byId("mep-energy-chart")) drawMepEnergyCursor();
 }

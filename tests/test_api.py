@@ -495,6 +495,11 @@ def test_mep_viewer_controls_and_graphs_are_present():
     assert "drawMepEnergyChart" in script
     assert "drawMepConvergenceChart" in script
     assert "splitXyzFrames" in script
+    assert "/api/mep/runs/${runId}/frame/${frameIndex}/xyz" in script
+    assert "mepFrameCache[frameIndex]" in script
+    assert "mepViewer.addLine(" in script
+    assert "let xyz = mepFrameCache[frameIndex]" in script
+    assert "showMepRun(selectedMepRunId)" in script
 
 
 def test_md_viewer_uses_explicit_frames_and_ready_status():
