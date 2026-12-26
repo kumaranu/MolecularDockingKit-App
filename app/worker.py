@@ -20,8 +20,6 @@ import time
 import resource
 from pathlib import Path
 
-from openmm.app import PDBFile
-from pdbfixer import PDBFixer
 from rdkit import Chem, rdBase
 from rdkit.Chem import AllChem, rdMolAlign
 
@@ -78,6 +76,11 @@ def run_tool(command: list[str], workdir: Path, log_name: str) -> None:
 
 
 def prepare_reference(workdir: Path) -> None:
+    try:
+        from openmm.app import PDBFile
+        from pdbfixer import PDBFixer
+    except ImportError as exc:
+        raise RuntimeError("OpenMM/PDBFixer is unavailable for receptor preparation.") from exc
     lines = REFERENCE.read_text(encoding="utf-8").splitlines()
     protein = [line for line in lines if line.startswith("ATOM  ") and line[21:22] == "A"]
     reference = [
@@ -110,6 +113,11 @@ def prepare_reference(workdir: Path) -> None:
 
 
 def prepare_benchmark_reference(target_id: str, workdir: Path) -> None:
+    try:
+        from openmm.app import PDBFile
+        from pdbfixer import PDBFixer
+    except ImportError as exc:
+        raise RuntimeError("OpenMM/PDBFixer is unavailable for receptor preparation.") from exc
     receptor = targets.benchmark_input(target_id, "receptor.pdb")
     ligand_name = "reference.sdf" if target_id == "aa2ar" else "crystal_ligand.mol2"
     ligand = targets.benchmark_input(target_id, ligand_name)
@@ -164,6 +172,11 @@ def prepare_benchmark_reference(target_id: str, workdir: Path) -> None:
 
 
 def prepare_custom_reference(target: dict, workdir: Path) -> None:
+    try:
+        from openmm.app import PDBFile
+        from pdbfixer import PDBFixer
+    except ImportError as exc:
+        raise RuntimeError("OpenMM/PDBFixer is unavailable for receptor preparation.") from exc
     receptor_format = target["receptor_format"]
     ligand_format = target["ligand_format"]
     source = workdir / f"source-receptor.{receptor_format}"
@@ -261,6 +274,109 @@ def rbdock_command(docking_seed: int | None) -> list[str]:
     if docking_seed is not None:
         command.extend(["-s", str(docking_seed)])
     return command
+
+
+def execute_mep(run: dict) -> dict:
+    try:
+        from ase_ts_mep_workflows import NEBConfig, read_endpoint, run_neb
+        from ase.calculators.emt import EMT
+        from ase.io import read, write
+    except ImportError as exc:
+        raise RuntimeError(
+            "ASE TS/MEP workflows are unavailable. Install the 'mep' optional dependency "
+            "or the docking worker environment."
+        ) from exc
+
+    workdir = jobs.data_dir() / "mep-runs" / run["id"]
+    workdir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    workdir.mkdir(mode=0o700, parents=False, exist_ok=False)
+    reactant_path = workdir / "reactant.xyz"
+    product_path = workdir / "product.xyz"
+    reactant_path.write_text(run["reactant_xyz"], encoding="utf-8")
+    product_path.write_text(run["product_xyz"], encoding="utf-8")
+
+    config_values = json.loads(run["config"])
+    calculator_name = config_values["calculator"]
+    calculator_metadata = {"calculator": calculator_name}
+    if calculator_name == "mace":
+        model_b64 = config_values.get("model_b64")
+        if not model_b64:
+            raise RuntimeError("A MACE model is required for MACE NEB calculations.")
+        try:
+            from mace.calculators import MACECalculator
+        except ImportError as exc:
+            raise RuntimeError(
+                "MACE is unavailable. Install the MACE dependencies in the worker environment."
+            ) from exc
+        model_path = workdir / "trusted.model"
+        model_path.write_bytes(model_b64.encode("latin1"))
+        calculator = MACECalculator(model_paths=[str(model_path)], device="cpu", default_dtype="float64")
+        calculator_metadata.update({
+            "model_sha256": hashlib.sha256(model_path.read_bytes()).hexdigest(),
+            "model_filename": model_path.name,
+        })
+    else:
+        calculator = EMT()
+
+    reactant = read_endpoint(reactant_path)
+    product = read_endpoint(product_path)
+    result = run_neb(
+        reactant,
+        product,
+        calculator,
+        workdir / "neb-output",
+        NEBConfig(
+            images=config_values["images"],
+            fmax=config_values["fmax"],
+            steps=config_values["steps"],
+            spring=config_values["spring"],
+            interpolation=config_values["interpolation"],
+            climb=config_values["climb"],
+        ),
+        calculator_metadata=calculator_metadata,
+    )
+    metadata = json.loads(result.metadata.read_text(encoding="utf-8"))
+    snapshots = read(str(result.path), ":")
+    path_xyz = ""
+    for snapshot in snapshots:
+        xyz_io = workdir / "frame.xyz"
+        write(str(xyz_io), snapshot, format="xyz")
+        path_xyz += xyz_io.read_text(encoding="utf-8")
+    (workdir / "neb-output" / "path.xyz").write_text(path_xyz, encoding="utf-8")
+    neb_log = (workdir / "neb-output" / "neb.log").read_text(encoding="utf-8")
+    climb_log_path = workdir / "neb-output" / "climb.log"
+    climb_log = climb_log_path.read_text(encoding="utf-8") if climb_log_path.is_file() else None
+    return {
+        "name": run["name"],
+        "workflow": "ASE NEB/CI-NEB minimum-energy path",
+        "converged": result.converged,
+        "stages": metadata["stages"],
+        "highest_image": metadata["highest_image"],
+        "maximum_relative_energy_ev": metadata["maximum_relative_energy_ev"],
+        "product_relative_energy_ev": metadata["product_relative_energy_ev"],
+        "limitations": [
+            "Isolated-system NEB/CI-NEB only.",
+            "No endpoint optimization, frequency verification, IRC, solvent, periodic treatment, or FEP.",
+            "A converged highest image is not automatically a validated transition state or free-energy barrier.",
+        ],
+        "settings": metadata["config"],
+        "calculator": metadata["calculator"],
+        "versions": {
+            "ase": metadata["ase_version"],
+            "numpy": metadata["numpy_version"],
+        },
+        "path_xyz": path_xyz,
+        "energies_csv": result.energies.read_text(encoding="utf-8"),
+        "neb_log": neb_log,
+        "climb_log": climb_log,
+        "metadata": metadata,
+        "path_frames": len(snapshots),
+        "output_sha256": {
+            "path_xyz": hashlib.sha256(path_xyz.encode("utf-8")).hexdigest(),
+            "energies_csv": hashlib.sha256(result.energies.read_bytes()).hexdigest(),
+            "metadata": hashlib.sha256(result.metadata.read_bytes()).hexdigest(),
+        },
+    }
 
 
 def execute_md(run: dict) -> dict:
@@ -483,6 +599,43 @@ def apply_job_resource_limits() -> None:
         resource.setrlimit(resource.RLIMIT_FSIZE, (output_bytes, output_bytes))
 
 
+def execute_mep_with_timeout(run: dict, workspace: str, timeout: float) -> dict:
+    started_at = time.monotonic()
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", dir=jobs.data_dir()) as result_file:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "app.worker", "--execute-job", str(result_file.fileno())],
+            stdin=subprocess.PIPE,
+            text=True,
+            pass_fds=(result_file.fileno(),),
+            start_new_session=True,
+            preexec_fn=apply_job_resource_limits,
+        )
+        try:
+            process.communicate(
+                json.dumps({"mep_run": run, "workspace": workspace}),
+                timeout=timeout,
+            )
+        except BaseException:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+            raise
+        result_file.seek(0)
+        response = json.load(result_file)
+        if process.returncode != 0:
+            raise RuntimeError(response.get("error", f"MEP subprocess failed (exit {process.returncode})."))
+        if not isinstance(response.get("result"), dict):
+            raise RuntimeError("MEP subprocess returned an invalid result.")
+        result = response["result"]
+        result["resource_usage"] = {
+            "elapsed_seconds": round(time.monotonic() - started_at, 3),
+            "timeout_seconds": timeout,
+        }
+        return result
+
+
 def execute_md_with_timeout(run: dict, workspace: str, timeout: float) -> dict:
     started_at = time.monotonic()
     with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", dir=jobs.data_dir()) as result_file:
@@ -570,7 +723,9 @@ def main() -> None:
             try:
                 payload = json.load(sys.stdin)
                 with jobs.account_workspace(payload["workspace"]):
-                    if "md_run" in payload:
+                    if "mep_run" in payload:
+                        result = execute_mep(payload["mep_run"])
+                    elif "md_run" in payload:
                         result = execute_md(payload["md_run"])
                     else:
                         result = execute(payload["job"])
@@ -626,12 +781,14 @@ def main() -> None:
                     with jobs.account_workspace(workspace):
                         jobs.fail_interrupted_jobs()
                         jobs.fail_interrupted_md_runs()
+                        jobs.fail_interrupted_mep_runs()
                     initialized.add(workspace)
             if not ready:
                 print("Local docking worker ready.", flush=True)
                 ready = True
             job = None
             md_run = None
+            mep_run = None
             for offset in range(len(workspaces)):
                 index = (cursor + offset) % len(workspaces)
                 with jobs.account_workspace(workspaces[index]):
@@ -653,6 +810,31 @@ def main() -> None:
                         else:
                             jobs.finish_job(job["id"], result=result)
                             print(f"Job {job['id']} completed.", flush=True)
+                        break
+                    mep_run = jobs.claim_mep_run()
+                    if mep_run:
+                        cursor = (index + 1) % len(workspaces)
+                        print(f"Running MEP {mep_run['id']}.", flush=True)
+                        try:
+                            result = (
+                                execute_mep_with_timeout(mep_run, workspaces[index], job_timeout)
+                                if job_timeout is not None else execute_mep(mep_run)
+                            )
+                        except subprocess.TimeoutExpired:
+                            logger.exception("MEP job %s timed out", mep_run["id"])
+                            jobs.finish_mep_run(
+                                mep_run["id"],
+                                error=f"MEP job exceeded its {job_timeout}-second time limit.",
+                            )
+                        except Exception as exc:
+                            logger.exception("MEP job %s failed", mep_run["id"])
+                            jobs.finish_mep_run(
+                                mep_run["id"],
+                                error=str(exc) or type(exc).__name__,
+                            )
+                        else:
+                            jobs.finish_mep_run(mep_run["id"], result=result)
+                            print(f"MEP {mep_run['id']} completed.", flush=True)
                         break
                     md_run = jobs.claim_md_run()
                     if md_run:

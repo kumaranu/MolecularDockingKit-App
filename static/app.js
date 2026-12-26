@@ -17,6 +17,12 @@ let accountAuthenticated = false;
 let quotaRequestId = 0;
 let mdRuns = [];
 let selectedMdRunId = null;
+let mepRuns = [];
+let selectedMepRunId = null;
+let mepFrames = [];
+let mepFrameIndex = 0;
+let mepPlaying = null;
+let mepViewer = null;
 let mdViewer = null;
 let mdFrames = [];
 let mdFrameIndex = 0;
@@ -371,6 +377,7 @@ async function loadProject(projectId, jobId = null) {
     setLocation(jobId);
     await refreshHistory();
     await refreshMdRuns();
+    await refreshMepRuns();
   } finally {
     setProjectBusy(false);
   }
@@ -595,6 +602,279 @@ function renderBatchHistory() {
   byId("export-batch-csv").disabled = jobs.length === 0;
   byId("export-batch-json").disabled = jobs.length === 0;
   return jobs;
+}
+
+async function refreshMepRuns() {
+  if (!currentProjectId) return;
+  try {
+    mepRuns = await requestJson(`/api/projects/${currentProjectId}/mep/runs`);
+    const body = byId("mep-history");
+    body.replaceChildren();
+    for (const run of mepRuns) {
+      const row = document.createElement("tr");
+      cell(row, run.name);
+      cell(row, run.status);
+      cell(row, run.config?.images ?? "—");
+      cell(row, run.result?.highest_image ?? "—");
+      cell(row, run.created_at);
+      const action = document.createElement("button");
+      action.className = "text-button";
+      action.type = "button";
+      action.textContent = "View";
+      action.addEventListener("click", () => showMepRun(run.id));
+      const actionCell = document.createElement("td");
+      actionCell.appendChild(action);
+      row.appendChild(actionCell);
+      body.appendChild(row);
+    }
+    byId("mep-history-status").textContent = mepRuns.length
+      ? `${mepRuns.length} MEP run(s).`
+      : "No MEP runs in this project yet.";
+  } catch (error) {
+    byId("mep-history-status").textContent = `Could not load MEP runs: ${error.message}`;
+  }
+}
+
+async function showMepRun(runId) {
+  selectedMepRunId = runId;
+  byId("mep-result").hidden = true;
+  try {
+    const run = await requestJson(`/api/mep/runs/${runId}`);
+    if (run.status !== "completed") {
+      byId("mep-history-status").textContent =
+        run.status === "failed" ? `MEP failed: ${run.error}` : `MEP status: ${run.status}`;
+      return;
+    }
+    byId("mep-summary").textContent =
+      `${run.name} · ${run.result.path_frames} path image(s) · highest image ${run.result.highest_image}`;
+    renderMetadata("mep-provenance", [
+      ["Run ID", run.id],
+      ["Created (UTC)", run.created_at],
+      ...Object.entries(run.config).map(([key, value]) => [`Setting: ${key}`, value]),
+      ...Object.entries(run.result.output_sha256 || {}).map(([key, value]) => [`SHA-256: ${key}`, value]),
+    ]);
+    const limitations = byId("mep-limitations");
+    limitations.replaceChildren();
+    for (const limitation of run.result.limitations || []) {
+      const item = document.createElement("li");
+      item.textContent = limitation;
+      limitations.appendChild(item);
+    }
+    byId("mep-result").hidden = false;
+    mepFrames = [];
+    byId("mep-viewer").replaceChildren();
+    byId("mep-playback-status").textContent = "MEP path not loaded";
+    byId("mep-frame-status").textContent = "Image 0";
+    byId("load-mep-path").onclick = () => loadMepPath(runId);
+    await loadMepPath(runId);
+  } catch (error) {
+    byId("mep-history-status").textContent = error.message;
+  }
+}
+
+function splitXyzFrames(text) {
+  const lines = text.trim().split(/\r?\n/);
+  const frames = [];
+  let index = 0;
+  while (index < lines.length) {
+    if (!lines[index].trim()) {
+      index++;
+      continue;
+    }
+    const atomCount = Number(lines[index].trim());
+    if (!Number.isInteger(atomCount)) break;
+    const end = index + atomCount + 2;
+    frames.push(lines.slice(index, end).join("\n"));
+    index = end;
+  }
+  return frames;
+}
+
+async function loadMepPath(runId) {
+  try {
+    byId("mep-playback-status").textContent = "Loading MEP path…";
+    const [pathResponse, energiesResponse, runResponse] = await Promise.all([
+      fetch(`/api/mep/runs/${runId}/path`),
+      fetch(`/api/mep/runs/${runId}/energies`),
+      fetch(`/api/mep/runs/${runId}`),
+    ]);
+    if (!pathResponse.ok || !energiesResponse.ok || !runResponse.ok) {
+      throw new Error("MEP path, energy profile, or metadata could not be loaded.");
+    }
+    const pathText = await pathResponse.text();
+    const energiesText = await energiesResponse.text();
+    const run = await runResponse.json();
+    mepFrames = splitXyzFrames(pathText);
+    if (!mepFrames.length) throw new Error("The MEP path contains no readable frames.");
+    const range = byId("mep-frame");
+    range.min = "0";
+    range.max = String(mepFrames.length - 1);
+    range.value = "0";
+    mepFrameIndex = 0;
+    byId("mep-frame-status").textContent = `Image 0 of ${mepFrames.length - 1}`;
+    mepViewer = null;
+    byId("mep-viewer").replaceChildren();
+    await showMepFrame(runId, 0);
+    drawMepEnergyChart(energiesText, run.result);
+    drawMepConvergenceChart(run.result);
+    byId("mep-playback-status").textContent =
+      `Ready · ${mepFrames.length} path image(s)`;
+  } catch (error) {
+    byId("mep-playback-status").textContent =
+      `MEP path unavailable: ${error.message}`;
+  }
+}
+
+async function showMepFrame(runId, frameIndex) {
+  mepFrameIndex = frameIndex;
+  byId("mep-frame").value = String(frameIndex);
+  byId("mep-frame-status").textContent =
+    `Image ${frameIndex} of ${Math.max(0, mepFrames.length - 1)}`;
+  try {
+    if (!window.$3Dmol) throw new Error("3D viewer library could not be loaded.");
+    if (!mepViewer) {
+      mepViewer = $3Dmol.createViewer(byId("mep-viewer"), {
+        backgroundColor: "#f0f5f6",
+      });
+    }
+    mepViewer.removeAllModels();
+    mepViewer.addModel(mepFrames[frameIndex], "xyz");
+    mepViewer.setStyle({}, {
+      stick: { radius: 0.18, colorscheme: "cyanCarbon" },
+      sphere: { scale: 0.42, colorscheme: "cyanCarbon" },
+    });
+    mepViewer.zoomTo();
+    mepViewer.zoom(2.5);
+    mepViewer.render();
+  } catch (error) {
+    byId("mep-fallback").textContent = error.message;
+  }
+  if (byId("mep-energy-chart")) drawMepEnergyCursor();
+}
+
+function parseCsvRows(csvText) {
+  const lines = csvText.trim().split(/\r?\n/);
+  if (lines.length < 2) return [];
+  const headers = lines.shift().split(",");
+  return lines.map((line) => {
+    const values = line.split(",");
+    return Object.fromEntries(headers.map((header, index) => [header, Number(values[index])]));
+  });
+}
+
+let mepEnergyRows = [];
+
+function drawMepEnergyChart(csvText, result) {
+  mepEnergyRows = parseCsvRows(csvText);
+  drawMepEnergyCursor();
+  const canvas = byId("mep-energy-chart");
+  const context = canvas.getContext("2d");
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  if (!mepEnergyRows.length) return;
+  const xs = mepEnergyRows.map((row) => row.image);
+  const ys = mepEnergyRows.map((row) => row.relative_to_reactant_eV);
+  const minX = 0;
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const padding = { left: 72, right: 28, top: 28, bottom: 52 };
+  const plotWidth = canvas.width - padding.left - padding.right;
+  const plotHeight = canvas.height - padding.top - padding.bottom;
+  const xAt = (value) => padding.left + (maxX === minX ? 0 : (value - minX) / (maxX - minX)) * plotWidth;
+  const yAt = (value) => padding.top + (1 - (maxY === minY ? 0.5 : (value - minY) / (maxY - minY))) * plotHeight;
+  context.fillStyle = "#f9fbfb";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.strokeStyle = "#dce6e7";
+  context.fillStyle = "#60777d";
+  context.font = "11px DM Sans";
+  for (let tick = 0; tick <= 5; tick++) {
+    const xValue = minX + (maxX - minX) * tick / 5;
+    const x = xAt(xValue);
+    context.beginPath(); context.moveTo(x, padding.top); context.lineTo(x, canvas.height - padding.bottom); context.stroke();
+    context.textAlign = "center"; context.fillText(String(Math.round(xValue)), x, canvas.height - padding.bottom + 20);
+    const yValue = minY + (maxY - minY) * tick / 5;
+    const y = yAt(yValue);
+    context.beginPath(); context.moveTo(padding.left, y); context.lineTo(canvas.width - padding.right, y); context.stroke();
+    context.textAlign = "right"; context.fillText(yValue.toFixed(3), padding.left - 8, y + 4);
+  }
+  context.strokeStyle = "#3f5e66";
+  context.beginPath(); context.moveTo(padding.left, padding.top); context.lineTo(padding.left, canvas.height - padding.bottom); context.lineTo(canvas.width - padding.right, canvas.height - padding.bottom); context.stroke();
+  context.strokeStyle = "#258e84";
+  context.lineWidth = 2;
+  context.beginPath();
+  ys.forEach((value, index) => {
+    const x = xAt(xs[index]);
+    const y = yAt(value);
+    if (index === 0) context.moveTo(x, y); else context.lineTo(x, y);
+  });
+  context.stroke();
+  if (result?.highest_image !== undefined) {
+    const highest = result.highest_image;
+    const x = xAt(highest);
+    const y = yAt(ys[highest] ?? maxY);
+    context.fillStyle = "#c75b45";
+    context.beginPath(); context.arc(x, y, 5, 0, 2 * Math.PI); context.fill();
+    context.font = "11px DM Sans"; context.textAlign = "left";
+    context.fillText(`Highest image ${highest}`, x + 7, y - 7);
+  }
+  context.fillStyle = "#536d74"; context.font = "12px DM Sans"; context.textAlign = "center";
+  context.fillText("Relative energy (eV)", padding.left + plotWidth / 2, 18);
+  context.fillText("Path image", padding.left + plotWidth / 2, canvas.height - 12);
+}
+
+function drawMepEnergyCursor() {
+  const canvas = byId("mep-energy-chart");
+  if (!canvas || !mepEnergyRows.length) return;
+  drawMepEnergyChartFrame(mepEnergyRows, mepFrameIndex);
+}
+
+function drawMepEnergyChartFrame(rows, frameIndex) {
+  const canvas = byId("mep-energy-chart");
+  const context = canvas.getContext("2d");
+  if (!rows.length) return;
+  const padding = { left: 72, right: 28, top: 28, bottom: 52 };
+  const plotWidth = canvas.width - padding.left - padding.right;
+  const plotHeight = canvas.height - padding.top - padding.bottom;
+  const xs = rows.map((row) => row.image);
+  const ys = rows.map((row) => row.relative_to_reactant_eV);
+  const minX = 0;
+  const maxX = Math.max(...xs);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  const xAt = (value) => padding.left + (maxX === minX ? 0 : (value - minX) / (maxX - minX)) * plotWidth;
+  const yAt = (value) => padding.top + (1 - (maxY === minY ? 0.5 : (value - minY) / (maxY - minY))) * plotHeight;
+  const index = Math.max(0, Math.min(rows.length - 1, frameIndex));
+  const cursorX = xAt(rows[index].image);
+  context.save(); context.setLineDash([5, 4]); context.strokeStyle = "#7768ae"; context.beginPath();
+  context.moveTo(cursorX, padding.top); context.lineTo(cursorX, canvas.height - padding.bottom); context.stroke(); context.restore();
+  context.fillStyle = "#7768ae"; context.beginPath(); context.arc(cursorX, yAt(ys[index]), 4, 0, 2 * Math.PI); context.fill();
+}
+
+function drawMepConvergenceChart(result) {
+  const canvas = byId("mep-convergence-chart");
+  const context = canvas.getContext("2d");
+  context.clearRect(0, 0, canvas.width, canvas.height);
+  const stages = result?.stages || [];
+  if (!stages.length) return;
+  const padding = { left: 72, right: 28, top: 28, bottom: 52 };
+  const plotWidth = canvas.width - padding.left - padding.right;
+  const plotHeight = canvas.height - padding.top - padding.bottom;
+  const values = stages.map((stage) => stage.residual_ev_per_a);
+  const maxY = Math.max(...values, 0.001);
+  const yAt = (value) => padding.top + (1 - value / maxY) * plotHeight;
+  context.fillStyle = "#60777d"; context.font = "11px DM Sans";
+  stages.forEach((stage, index) => {
+    const width = plotWidth / stages.length;
+    const x = padding.left + width * index + width * 0.15;
+    const barWidth = width * 0.7;
+    const y = yAt(stage.residual_ev_per_a);
+    context.fillStyle = stage.converged ? "#258e84" : "#c75b45";
+    context.fillRect(x, y, barWidth, canvas.height - padding.bottom - y);
+    context.fillStyle = "#60777d"; context.textAlign = "center";
+    context.fillText(stage.stage.toUpperCase(), x + barWidth / 2, canvas.height - padding.bottom + 20);
+  });
+  context.fillStyle = "#536d74"; context.font = "12px DM Sans"; context.textAlign = "center";
+  context.fillText("Maximum NEB force residual (eV/Å)", canvas.width / 2, 18);
 }
 
 async function refreshMdRuns() {
@@ -1284,6 +1564,48 @@ async function loadMdTrajectory(runId) {
   }
 }
 
+async function runMEP() {
+  try {
+    if (!currentProjectId) throw new Error("Select a project first.");
+    const reactant = byId("mep-reactant").value;
+    const product = byId("mep-product").value;
+    if (!reactant.trim() || !product.trim()) throw new Error("Both reactant and product XYZ are required.");
+    const calculator = byId("mep-calculator").value;
+    let model_b64 = null;
+    if (calculator === "mace") {
+      const file = byId("mep-model").files[0];
+      if (!file) throw new Error("Choose a trusted MACE model file.");
+      const bytes = await file.arrayBuffer();
+      model_b64 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
+    }
+    setProjectBusy(true);
+    byId("mep-status").textContent = "Submitting NEB / CI-NEB run…";
+    const run = await requestJson(`/api/projects/${currentProjectId}/mep/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: byId("mep-name").value,
+        reactant_xyz: reactant,
+        product_xyz: product,
+        images: Number(byId("mep-images").value),
+        fmax: Number(byId("mep-fmax").value),
+        steps: Number(byId("mep-steps").value),
+        spring: Number(byId("mep-spring").value),
+        interpolation: byId("mep-interpolation").value,
+        climb: byId("mep-climb").checked,
+        calculator,
+        model_b64,
+      }),
+    });
+    byId("mep-status").textContent = `Queued MEP run ${run.id}.`;
+    await refreshMepRuns();
+  } catch (error) {
+    byId("mep-status").textContent = `MEP unavailable: ${error.message}`;
+  } finally {
+    setProjectBusy(false);
+  }
+}
+
 async function runMD() {
   try {
     if (!currentProjectId) throw new Error("Select a project first.");
@@ -1455,6 +1777,7 @@ async function initialize() {
         if (!document.hidden) {
           refreshHistory();
           refreshMdRuns();
+          refreshMepRuns();
         }
       }, 3000);
     } else {
@@ -1478,6 +1801,20 @@ async function initialize() {
   } catch (error) {
     byId("md-availability").textContent = error.message;
   }
+  try {
+    const mepResponse = await fetch("/api/mep");
+    if (!mepResponse.ok) throw new Error("Could not check TS/MEP availability.");
+    const mepAvailability = await mepResponse.json();
+    byId("mep-availability").textContent = mepAvailability.enabled
+      ? `ASE NEB/CI-NEB enabled · MACE ${mepAvailability.mace_available ? "available" : "not installed"}`
+      : mepAvailability.available
+        ? "TS/MEP disabled · enable local jobs"
+        : "Disabled · install the ase-ts-mep-workflows package";
+    byId("run-mep").disabled = !mepAvailability.enabled;
+    byId("refresh-mep").disabled = !mepAvailability.enabled;
+  } catch (error) {
+    byId("mep-availability").textContent = error.message;
+  }
   if (!currentProjectId && targetCatalog.length) updateTarget();
   loadBenchmarkCases();
 }
@@ -1486,8 +1823,40 @@ byId("load-example").addEventListener("click", loadTargetExamples);
 byId("run").addEventListener("click", runAnalysis);
 byId("download").addEventListener("click", downloadResult);
 byId("dock").addEventListener("click", runDocking);
+byId("run-mep").addEventListener("click", runMEP);
+byId("refresh-mep").addEventListener("click", refreshMepRuns);
 byId("run-md").addEventListener("click", runMD);
 byId("refresh-md").addEventListener("click", refreshMdRuns);
+byId("mep-play").addEventListener("click", () => {
+  if (!mepFrames.length) return;
+  if (mepPlaying) clearInterval(mepPlaying);
+  byId("mep-playback-status").textContent = `Playing · image ${mepFrameIndex}`;
+  mepPlaying = setInterval(() => {
+    mepFrameIndex = mepFrameIndex >= mepFrames.length - 1 ? 0 : mepFrameIndex + 1;
+    byId("mep-frame").value = String(mepFrameIndex);
+    byId("mep-frame-status").textContent =
+      `Image ${mepFrameIndex} of ${mepFrames.length - 1}`;
+    byId("mep-playback-status").textContent =
+      `Playing · image ${mepFrameIndex}`;
+    showMepFrame(selectedMepRunId, mepFrameIndex);
+  }, 700);
+});
+byId("mep-pause").addEventListener("click", () => {
+  if (mepPlaying) clearInterval(mepPlaying);
+  mepPlaying = null;
+  byId("mep-playback-status").textContent =
+    `Paused · image ${mepFrameIndex}`;
+});
+byId("mep-frame").addEventListener("input", (event) => {
+  if (mepPlaying) {
+    clearInterval(mepPlaying);
+    mepPlaying = null;
+  }
+  mepFrameIndex = Number(event.target.value);
+  byId("mep-frame-status").textContent =
+    `Image ${mepFrameIndex} of ${Math.max(0, mepFrames.length - 1)}`;
+  showMepFrame(selectedMepRunId, mepFrameIndex);
+});
 byId("load-md-trajectory").addEventListener("click", () => {
   if (selectedMdRunId) loadMdTrajectory(selectedMdRunId);
 });

@@ -106,6 +106,57 @@
         <div id="md-status" role="status" aria-live="polite"></div>
       </article>
       <article class="card results-card">
+        <div class="section-header"><div><div class="overline">06 &nbsp; TS / MEP</div><h2>ASE transition-state and minimum-energy paths</h2><p>NEB and climbing-image NEB for isolated systems. Convergence is not transition-state validation.</p></div><span class="tag">RESEARCH</span></div>
+        <div class="mep-controls">
+          <label>Run name <input id="mep-name" type="text" value="H2 bond stretch"></label>
+          <label>Images <input id="mep-images" type="number" min="3" max="31" value="7"></label>
+          <label>Fmax <input id="mep-fmax" type="number" min="0.001" max="10" step="0.001" value="0.05"></label>
+          <label>Steps <input id="mep-steps" type="number" min="1" max="5000" value="500"></label>
+          <label>Spring <input id="mep-spring" type="number" min="0.001" max="10" step="0.001" value="0.1"></label>
+          <label>Interpolation
+            <select id="mep-interpolation"><option value="linear" selected>Linear</option><option value="idpp">IDPP</option></select>
+          </label>
+          <label>Calculator
+            <select id="mep-calculator"><option value="emt" selected>EMT demo</option><option value="mace">Trusted MACE model</option></select>
+          </label>
+          <label>Reactant XYZ
+            <textarea id="mep-reactant" rows="7" spellcheck="false">2
+Reactant: short H-H bond (about 0.75 Angstrom)
+H  -0.375  0.0  0.0
+H   0.375  0.0  0.0
+</textarea>
+          </label>
+          <label>Product XYZ
+            <textarea id="mep-product" rows="7" spellcheck="false">2
+Product: stretched H-H bond (about 1.50 Angstrom)
+H  -0.75  0.0  0.0
+H   0.75  0.0  0.0
+</textarea>
+          </label>
+          <label>MACE model <input id="mep-model" type="file" accept=".model,.pt,.pth,.tar"></label>
+        </div>
+        <label class="checkbox"><input id="mep-climb" type="checkbox" checked> Run CI-NEB climbing stage</label>
+        <div class="analysis-footer"><span id="mep-availability" class="target-intro">Checking TS/MEP availability…</span><button id="run-mep" class="secondary-button" type="button" disabled>Run NEB / CI-NEB →</button></div>
+        <div id="mep-status" role="status" aria-live="polite"></div>
+        <div class="section-header nested-disclosure"><div><h3>MEP runs</h3><p>Path animations, energy profile, and convergence history.</p></div><button id="refresh-mep" class="secondary-button" type="button" disabled>Refresh</button></div>
+        <div id="mep-history-status" role="status"></div>
+        <div class="table-wrap"><table class="job-table"><thead><tr><th>NAME</th><th>STATUS</th><th>IMAGES</th><th>HIGHEST IMAGE</th><th>CREATED (UTC)</th><th></th></tr></thead><tbody id="mep-history"></tbody></table></div>
+        <div id="mep-result" hidden>
+          <p id="mep-summary" class="target-intro"></p>
+          <div class="viewer-wrap docking-viewer"><div id="mep-viewer" aria-label="Minimum-energy path animation"></div><div id="mep-fallback" aria-label="MEP frame fallback"></div><div id="mep-playback-status" class="viewer-status">MEP path not loaded</div></div>
+          <div class="md-playback">
+            <button id="load-mep-path" class="secondary-button" type="button">Load path</button>
+            <button id="mep-play" class="secondary-button" type="button">Play</button>
+            <button id="mep-pause" class="secondary-button" type="button">Pause</button>
+            <input id="mep-frame" type="range" min="0" max="0" value="0">
+            <span id="mep-frame-status">Image 0</span>
+          </div>
+          <canvas id="mep-energy-chart" width="900" height="260"></canvas>
+          <canvas id="mep-convergence-chart" width="900" height="180"></canvas>
+          <details class="disclosure"><summary>MEP provenance and limitations</summary><dl id="mep-provenance" class="result-metadata"></dl><ul id="mep-limitations" class="result-limitations"></ul></details>
+        </div>
+      </article>
+      <article class="card results-card">
         <div class="section-header"><div><div class="overline">05 &nbsp; MD RESULTS</div><h2>Molecular dynamics runs</h2><p>Vacuum trajectories and energies, not measured dynamics or binding free energy.</p></div><button id="refresh-md" class="secondary-button" type="button" disabled>Refresh</button></div>
         <div id="md-history-status" role="status">Select a project to view MD runs.</div>
         <div class="table-wrap"><table class="job-table"><thead><tr><th>COMPOUND</th><th>STATUS</th><th>FRAMES</th><th>STEPS</th><th>CREATED (UTC)</th><th></th></tr></thead><tbody id="md-history"></tbody></table></div>
