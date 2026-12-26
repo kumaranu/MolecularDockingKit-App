@@ -87,6 +87,7 @@ rsync -a --delete \
 
 cd "$APP_DIR"
 .venv/bin/python -m pip install --disable-pip-version-check -e .
+ .venv/bin/python -m pip install --disable-pip-version-check -e '.[mep]'
 if [[ -x "$APP_DIR/../mdk-admet-stage-20261222-4442a1ba/.venv/bin/python" ]]; then
   "$APP_DIR/../mdk-admet-stage-20261222-4442a1ba/.venv/bin/python" -m pip install --disable-pip-version-check \
     'ase-md-workflows @ git+https://github.com/kumaranu/ase-md-workflows.git@749a2b4d1399266afef30ea222f8839593ea18b4'
@@ -94,6 +95,10 @@ fi
 if [[ -x "$APP_DIR/.rdock-env/bin/python" ]]; then
   "$APP_DIR/.rdock-env/bin/python" -m pip install --disable-pip-version-check \
     'ase-md-workflows @ git+https://github.com/kumaranu/ase-md-workflows.git@749a2b4d1399266afef30ea222f8839593ea18b4'
+  "$APP_DIR/.rdock-env/bin/python" -m pip install --disable-pip-version-check \
+    'ase-ts-mep-workflows @ git+https://github.com/kumaranu/ase-ts-mep-workflows.git@9ea8c1685e8671c07bbbff0b38935866346321ed'
+  "$APP_DIR/.rdock-env/bin/python" -m pip install --disable-pip-version-check \
+    'mace-torch>=0.3.3,<0.4' 'torch>=2.4,<2.10'
 fi
 
 sudo -n systemctl restart mdk-web.service mdk-worker.service
