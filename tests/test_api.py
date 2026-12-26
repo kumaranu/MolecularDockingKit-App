@@ -385,6 +385,33 @@ def test_mep_availability_submit_history_and_artifacts(monkeypatch, tmp_path):
     assert "relative_to_reactant_eV" in energy.text
 
 
+def test_completed_mep_run_does_not_use_failed_ui(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    project = jobs.create_project("completed MEP", "3sxr")["id"]
+    run_id = jobs.create_mep_run(
+        project,
+        "completed run",
+        "1\nReactant\nH -1 0 0\n",
+        "1\nProduct\nH 1 0 0\n",
+        {
+            "images": 3,
+            "fmax": 0.05,
+            "steps": 50,
+            "spring": 0.1,
+            "interpolation": "linear",
+            "climb": True,
+            "calculator": "emt",
+            "model_b64": None,
+        },
+    )
+    jobs.finish_mep_run(run_id, result={"converged": True, "path_frames": 3, "highest_image": 1})
+    run = client.get(f"/api/mep/runs/{run_id}").json()
+    assert run["status"] == "completed"
+    assert run["error"] is None
+    assert run["result"]["converged"] is True
+
+
 def test_failed_mep_error_log_is_downloadable(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))

@@ -635,11 +635,12 @@ async function refreshMepRuns() {
       : "No MEP runs in this project yet.";
     if (selectedMepRunId) {
       const selected = mepRuns.find((run) => run.id === selectedMepRunId);
-      if (selected && selected.status !== mepSelectedRunStatus) {
-        mepSelectedRunStatus = selected.status;
-        if (selected.status === "completed" || selected.status === "failed") {
-          showMepRun(selectedMepRunId);
-        }
+      if (selected && selected.status === "completed" && mepSelectedRunStatus !== "completed") {
+        mepSelectedRunStatus = "completed";
+        showMepRun(selectedMepRunId);
+      } else if (selected && selected.status === "failed" && mepSelectedRunStatus !== "failed") {
+        mepSelectedRunStatus = "failed";
+        showMepRun(selectedMepRunId);
       }
     }
   } catch (error) {
