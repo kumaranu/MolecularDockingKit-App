@@ -659,6 +659,10 @@ async function showMepRun(runId) {
       byId("mep-history-status").textContent =
         run.status === "failed" ? `MEP failed: ${run.error}` : `MEP status: ${run.status}`;
       byId("mep-error").hidden = false;
+      byId("mep-error-log").textContent = run.error
+        ? `${run.error}\n\nOpen the error log for worker traceback and partial NEB diagnostics.`
+        : "Loading error log…";
+      byId("mep-error").hidden = false;
       byId("mep-error-log").textContent = "Loading error log…";
       byId("download-mep-error").onclick = () => {
         window.location.href = `/api/mep/runs/${runId}/error-log`;
