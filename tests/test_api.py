@@ -1,4 +1,3 @@
-import base64
 import json
 import math
 import os
@@ -318,11 +317,11 @@ def test_mace_model_default_and_upload_selection(monkeypatch, tmp_path):
     default_model = jobs.ROOT / "models" / "MACE_model_cpu_double.model"
     assert default_model.is_file()
 
-    mace_module = pytest.importorskip("mace.calculators")
-    if not hasattr(mace_module, "MACECalculator"):
+    mace_calculators = pytest.importorskip("mace.calculators")
+    if not hasattr(mace_calculators, "MACECalculator"):
         pytest.skip("MACE calculator is unavailable")
 
-    run = {
+    run_default = {
         "id": "m" * 32,
         "name": "MACE selection",
         "reactant_xyz": "1\nReactant\nH -1.0 0.0 0.0\n",
@@ -338,8 +337,18 @@ def test_mace_model_default_and_upload_selection(monkeypatch, tmp_path):
             "model_b64": None,
         }),
     }
+    result = worker.execute_mep(run_default)
+    assert result["path_frames"] == 3
+    assert result["calculator"]["details"]["calculator"] == "mace"
+
+    override_bytes = b"trusted override model"
+    run_override = dict(run_default)
+    run_override["id"] = "u" * 32
+    config = json.loads(run_override["config"])
+    config["model_b64"] = override_bytes.decode("latin1")
+    run_override["config"] = json.dumps(config)
     try:
-        worker.execute_mep(run)
+        worker.execute_mep(run_override)
     except Exception as exc:
         assert "MACE" in str(exc) or "model" in str(exc).lower()
 
@@ -366,7 +375,7 @@ def test_mace_neb_real_model_smoke(monkeypatch, tmp_path):
             "interpolation": "linear",
             "climb": False,
             "calculator": "mace",
-            "model_b64": base64.b64encode(model_path.read_bytes()).decode("ascii"),
+            "model_b64": model_path.read_bytes().decode("latin1"),
         }),
     }
     result = worker.execute_mep(run)
