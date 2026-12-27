@@ -423,6 +423,22 @@ def mep_energies(run_id: str) -> Response:
     )
 
 
+@app.get("/api/mep/runs/{run_id}/analysis")
+def mep_analysis(run_id: str) -> Response:
+    require_local_jobs()
+    run = jobs.get_mep_run_full(run_id)
+    if run is None or run["status"] != "completed":
+        raise HTTPException(404, "Completed MEP result not found.")
+    analysis = run["result"].get("analysis_csv") if run["result"] else None
+    if not analysis:
+        raise HTTPException(404, "MEP analysis data not found.")
+    return Response(
+        analysis,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="mep-{run_id}-analysis.csv"'},
+    )
+
+
 @app.get("/api/mep/runs/{run_id}/metadata")
 def mep_metadata(run_id: str) -> Response:
     require_local_jobs()
