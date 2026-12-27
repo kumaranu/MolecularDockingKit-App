@@ -111,8 +111,8 @@ for python_bin in "$APP_DIR/.venv/bin/python" "$APP_DIR/.rdock-env/bin/python"; 
     "$python_bin" - <<'PY'
 try:
     import mace
-    import mace_torch
     import e3nn
+    from mace.calculators import MACECalculator
 except Exception as exc:
     raise SystemExit(f"MACE dependency check failed: {exc}")
 PY

@@ -730,6 +730,8 @@ def test_local_deploy_health_check_accepts_account_required_api():
     assert 'root_status=' in text
     assert 'api_status=' in text
     assert '[[ "$api_status" == "401" ]]' in text
+    assert "from mace.calculators import MACECalculator" in text
+    assert "import mace_torch" not in text
 
 
 def test_batch_results_controls_are_present():
