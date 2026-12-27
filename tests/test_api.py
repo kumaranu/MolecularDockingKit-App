@@ -307,6 +307,18 @@ def test_execute_mep_worker_with_emt(monkeypatch, tmp_path):
     assert result["path_frames"] == 5
     assert "relative_to_reactant_eV" in result["energies_csv"]
     assert result["highest_image"] >= 0
+    assert set(result["analysis"]) == {
+        "reactant_relative_ev",
+        "product_relative_ev",
+        "highest_image_relative_ev",
+        "forward_barrier_ev",
+        "reverse_barrier_ev",
+        "barrier_asymmetry_ev",
+        "energy_range_ev",
+        "highest_stage_residual_ev_per_a",
+        "image_count",
+    }
+    assert "forward_barrier_ev" in result["analysis_csv"]
     assert set(result["output_sha256"]) == {"path_xyz", "energies_csv", "metadata"}
 
 
@@ -447,6 +459,7 @@ def test_mace_neb_real_model_smoke(monkeypatch, tmp_path):
                 "1\nFrame 4\nH 1.0 0.0 0.0\n"
             ),
             "energies_csv": "image,energy_eV,relative_to_reactant_eV\n0,0,0\n1,1,1\n",
+            "analysis_csv": "metric,value,unit\nforward_barrier_ev,1.0,eV\n",
             "metadata": {"stages": [], "converged": True},
             "stages": [],
             "limitations": [],
@@ -458,6 +471,9 @@ def test_mace_neb_real_model_smoke(monkeypatch, tmp_path):
     energy = client.get(f"/api/mep/runs/{run_id}/energies")
     assert energy.status_code == 200
     assert "relative_to_reactant_eV" in energy.text
+    analysis = client.get(f"/api/mep/runs/{run_id}/analysis")
+    assert analysis.status_code == 200
+    assert "forward_barrier_ev" in analysis.text
 
 
 def test_completed_mep_run_does_not_use_failed_ui(monkeypatch, tmp_path):
@@ -650,8 +666,9 @@ def test_mep_viewer_controls_and_graphs_are_present():
     assert 'id="mep-climb"' in html
     assert 'id="mep-energy-chart"' in html
     assert 'id="mep-convergence-chart"' in html
-    assert 'id="mep-error"' in html
-    assert 'id="download-mep-error"' in html
+    assert 'id="mep-analysis-summary"' in html
+    assert 'id="mep-image-analysis"' in html
+    assert 'id="mep-energy-unit"' in html
     assert "drawMepEnergyChart" in script
     assert "drawMepConvergenceChart" in script
     assert "splitXyzFrames" in script
@@ -661,6 +678,13 @@ def test_mep_viewer_controls_and_graphs_are_present():
     assert "mepViewer.addLine(" in script
     assert "let xyz = mepFrameCache[frameIndex]" in script
     assert "showMepRun(selectedMepRunId)" in script
+
+
+def test_fep_state_is_declared_before_availability_initialization():
+    script = client.get("/static/app.js").text
+    assert "let fepEnabled = false;" in script
+    assert "let fepTasks = [];" in script
+    assert "let selectedFepPlanId = null;" in script
     assert "Fmax must be greater than zero" in script
 
 
@@ -706,6 +730,8 @@ def test_local_deploy_health_check_accepts_account_required_api():
     assert 'root_status=' in text
     assert 'api_status=' in text
     assert '[[ "$api_status" == "401" ]]' in text
+    assert "from mace.calculators import MACECalculator" in text
+    assert "import mace_torch" not in text
 
 
 def test_batch_results_controls_are_present():

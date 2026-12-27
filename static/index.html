@@ -181,6 +181,17 @@ H   0.75  0.0  0.0
           </div>
           <canvas id="mep-energy-chart" width="900" height="260"></canvas>
           <canvas id="mep-convergence-chart" width="900" height="180"></canvas>
+          <div class="mep-analysis-controls">
+            <label>Energy unit
+              <select id="mep-energy-unit"><option value="eV" selected>eV</option><option value="kcal/mol">kcal/mol</option></select>
+            </label>
+            <div class="mep-export-actions">
+              <a id="download-mep-energies" class="secondary-button" download>↓ Energy profile</a>
+              <a id="download-mep-analysis" class="secondary-button" download>↓ Analysis summary</a>
+            </div>
+          </div>
+          <div id="mep-analysis-summary" class="mep-analysis-summary"></div>
+          <div class="table-wrap"><table class="job-table"><thead><tr><th>IMAGE</th><th>RELATIVE ENERGY</th><th>HIGHEST IMAGE</th></tr></thead><tbody id="mep-image-analysis"></tbody></table></div>
           <details class="disclosure"><summary>MEP provenance and limitations</summary><dl id="mep-provenance" class="result-metadata"></dl><ul id="mep-limitations" class="result-limitations"></ul></details>
         </div>
       </article>

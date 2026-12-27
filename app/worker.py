@@ -277,6 +277,63 @@ def rbdock_command(docking_seed: int | None) -> list[str]:
     return command
 
 
+def mep_analysis(result: dict, metadata: dict) -> dict:
+    lines = result.energies.read_text(encoding="utf-8").strip().splitlines()
+    rows = []
+    if len(lines) > 1:
+        headers = lines[0].split(",")
+        for line in lines[1:]:
+            values = line.split(",")
+            rows.append(dict(zip(headers, values)))
+    relative = [float(row["relative_to_reactant_eV"]) for row in rows if "relative_to_reactant_eV" in row]
+    if not relative:
+        relative = [0.0]
+    highest_index = int(metadata["highest_image"])
+    highest_relative = float(relative[highest_index]) if 0 <= highest_index < len(relative) else max(relative)
+    product_relative = float(metadata["product_relative_energy_ev"])
+    forward_barrier = max(0.0, highest_relative)
+    reverse_barrier = max(0.0, highest_relative - product_relative)
+    stage_rows = metadata.get("stages", [])
+    highest_residual = max(
+        (float(stage.get("residual_ev_per_a", 0.0)) for stage in stage_rows),
+        default=0.0,
+    )
+    return {
+        "reactant_relative_ev": 0.0,
+        "product_relative_ev": product_relative,
+        "highest_image_relative_ev": highest_relative,
+        "forward_barrier_ev": forward_barrier,
+        "reverse_barrier_ev": reverse_barrier,
+        "barrier_asymmetry_ev": forward_barrier - reverse_barrier,
+        "energy_range_ev": max(relative) - min(relative),
+        "highest_stage_residual_ev_per_a": highest_residual,
+        "image_count": len(relative),
+    }
+
+
+def mep_analysis_csv(analysis: dict) -> str:
+    headers = [
+        "metric",
+        "value",
+        "unit",
+    ]
+    units = {
+        "reactant_relative_ev": "eV",
+        "product_relative_ev": "eV",
+        "highest_image_relative_ev": "eV",
+        "forward_barrier_ev": "eV",
+        "reverse_barrier_ev": "eV",
+        "barrier_asymmetry_ev": "eV",
+        "energy_range_ev": "eV",
+        "highest_stage_residual_ev_per_a": "eV/Angstrom",
+        "image_count": "images",
+    }
+    lines = [",".join(headers)]
+    for key, value in analysis.items():
+        lines.append(",".join([key, str(value), units.get(key, "")]))
+    return "\n".join(lines) + "\n"
+
+
 def _execute_mep(run: dict) -> dict:
     try:
         from ase_ts_mep_workflows import NEBConfig, read_endpoint, run_neb
@@ -355,6 +412,8 @@ def _execute_mep(run: dict) -> dict:
     neb_log = (workdir / "neb-output" / "neb.log").read_text(encoding="utf-8")
     climb_log_path = workdir / "neb-output" / "climb.log"
     climb_log = climb_log_path.read_text(encoding="utf-8") if climb_log_path.is_file() else None
+    analysis = mep_analysis(result, metadata)
+    analysis_csv = mep_analysis_csv(analysis)
     return {
         "name": run["name"],
         "workflow": "ASE NEB/CI-NEB minimum-energy path",
@@ -376,6 +435,8 @@ def _execute_mep(run: dict) -> dict:
         },
         "path_xyz": path_xyz,
         "energies_csv": result.energies.read_text(encoding="utf-8"),
+        "analysis": analysis,
+        "analysis_csv": analysis_csv,
         "neb_log": neb_log,
         "climb_log": climb_log,
         "metadata": metadata,

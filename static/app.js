@@ -26,6 +26,8 @@ let mepViewer = null;
 let mepFrameRenderToken = 0;
 let mepFrameCache = [];
 let mepSelectedRunStatus = null;
+let mepEnergyCsv = "";
+let mepSelectedResult = null;
 let fepEnabled = false;
 let fepTasks = [];
 let selectedFepPlanId = null;
@@ -908,6 +910,11 @@ async function loadMepPath(runId) {
     const run = await runResponse.json();
     mepFrames = splitXyzFrames(pathText);
     if (!mepFrames.length) throw new Error("The MEP path contains no readable frames.");
+    mepEnergyCsv = energiesText;
+    mepSelectedResult = run.result;
+    byId("download-mep-energies").href = `/api/mep/runs/${runId}/energies`;
+    byId("download-mep-analysis").href = `/api/mep/runs/${runId}/analysis`;
+    renderMepAnalysis(run.result);
     mepFrameCache = [];
     const range = byId("mep-frame");
     range.min = "0";
@@ -999,6 +1006,56 @@ function parseCsvRows(csvText) {
 
 let mepEnergyRows = [];
 
+const MEV_PER_EV_TO_KCAL = 23.060547;
+
+function mepEnergyValue(ev) {
+  return byId("mep-energy-unit").value === "kcal/mol"
+    ? ev * MEV_PER_EV_TO_KCAL
+    : ev;
+}
+
+function mepEnergyUnitLabel() {
+  return byId("mep-energy-unit").value;
+}
+
+function renderMepAnalysis(result) {
+  const analysis = result?.analysis || {};
+  const unit = mepEnergyUnitLabel();
+  const convert = (ev) => unit === "kcal/mol" ? ev * MEV_PER_EV_TO_KCAL : ev;
+  const cards = [
+    ["Forward barrier", `${convert(analysis.forward_barrier_ev || 0).toFixed(3)} ${unit}`],
+    ["Reverse barrier", `${convert(analysis.reverse_barrier_ev || 0).toFixed(3)} ${unit}`],
+    ["Reactant → product", `${convert(analysis.product_relative_ev || 0).toFixed(3)} ${unit}`],
+    ["Highest-stage residual", `${(analysis.highest_stage_residual_ev_per_a || 0).toFixed(4)} eV/Å`],
+  ];
+  const summary = byId("mep-analysis-summary");
+  summary.replaceChildren();
+  for (const [label, value] of cards) {
+    const card = document.createElement("div");
+    card.className = "mep-analysis-card";
+    const labelNode = document.createElement("span");
+    labelNode.textContent = label;
+    const valueNode = document.createElement("strong");
+    valueNode.textContent = value;
+    card.append(labelNode, valueNode);
+    summary.appendChild(card);
+  }
+
+  const body = byId("mep-image-analysis");
+  body.replaceChildren();
+  for (const row of mepEnergyRows) {
+    const tr = document.createElement("tr");
+    const image = document.createElement("td");
+    image.textContent = String(row.image);
+    const energy = document.createElement("td");
+    energy.textContent = `${convert(row.relative_to_reactant_eV).toFixed(3)} ${unit}`;
+    const highest = document.createElement("td");
+    highest.textContent = row.image === result?.highest_image ? "Yes" : "";
+    tr.append(image, energy, highest);
+    body.appendChild(tr);
+  }
+}
+
 function drawMepEnergyChart(csvText, result) {
   mepEnergyRows = parseCsvRows(csvText);
   drawMepEnergyCursor();
@@ -1007,7 +1064,7 @@ function drawMepEnergyChart(csvText, result) {
   context.clearRect(0, 0, canvas.width, canvas.height);
   if (!mepEnergyRows.length) return;
   const xs = mepEnergyRows.map((row) => row.image);
-  const ys = mepEnergyRows.map((row) => row.relative_to_reactant_eV);
+  const ys = mepEnergyRows.map((row) => mepEnergyValue(row.relative_to_reactant_eV));
   const minX = 0;
   const maxX = Math.max(...xs);
   const minY = Math.min(...ys);
@@ -1053,7 +1110,7 @@ function drawMepEnergyChart(csvText, result) {
     context.fillText(`Highest image ${highest}`, x + 7, y - 7);
   }
   context.fillStyle = "#536d74"; context.font = "12px DM Sans"; context.textAlign = "center";
-  context.fillText("Relative energy (eV)", padding.left + plotWidth / 2, 18);
+  context.fillText(`Relative energy (${mepEnergyUnitLabel()})`, padding.left + plotWidth / 2, 18);
   context.fillText("Path image", padding.left + plotWidth / 2, canvas.height - 12);
 }
 
@@ -1071,7 +1128,7 @@ function drawMepEnergyChartFrame(rows, frameIndex) {
   const plotWidth = canvas.width - padding.left - padding.right;
   const plotHeight = canvas.height - padding.top - padding.bottom;
   const xs = rows.map((row) => row.image);
-  const ys = rows.map((row) => row.relative_to_reactant_eV);
+  const ys = rows.map((row) => mepEnergyValue(row.relative_to_reactant_eV));
   const minX = 0;
   const maxX = Math.max(...xs);
   const minY = Math.min(...ys);
@@ -2123,6 +2180,10 @@ byId("mep-frame").addEventListener("input", (event) => {
   byId("mep-frame-status").textContent =
     `Image ${mepFrameIndex} of ${Math.max(0, mepFrames.length - 1)}`;
   showMepFrame(selectedMepRunId, mepFrameIndex);
+});
+byId("mep-energy-unit").addEventListener("change", () => {
+  if (mepEnergyCsv) drawMepEnergyChart(mepEnergyCsv, mepSelectedResult);
+  if (mepSelectedResult) renderMepAnalysis(mepSelectedResult);
 });
 byId("load-md-trajectory").addEventListener("click", () => {
   if (selectedMdRunId) loadMdTrajectory(selectedMdRunId);
