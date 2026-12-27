@@ -157,6 +157,14 @@ async function refreshAccount() {
         fileRow(files, project.name, "Project", null, deleteAction("projects", project.id, "Delete project", `Delete ${project.name} and its saved compounds? This cannot be undone.`));
       }
     }
+    for (const task of data.fep_tasks) {
+      const removable = ["completed", "failed"].includes(task.status);
+      fileRow(
+        files, `${task.name} — ${task.created_at} UTC`,
+        `FEP ${task.kind} · ${task.status}`, null,
+        removable ? deleteAction("fep-tasks", task.id, "Delete", "Delete this FEP task and its files? This cannot be undone.") : null,
+      );
+    }
     for (const job of data.docking_jobs) {
       const url = `/api/account/docking-jobs/${encodeURIComponent(job.id)}`;
       const row = document.createElement("tr");

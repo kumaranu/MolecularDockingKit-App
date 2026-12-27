@@ -93,6 +93,7 @@ def export_records(database: Path) -> Iterator[bytes]:
                 ("jobs", ("result",)),
                 ("comparisons", ("result",)),
                 ("md_runs", ("config", "result")),
+                ("fep_tasks", ("payload", "result")),
             ):
                 for row in db.execute(f"SELECT * FROM {table} ORDER BY rowid"):
                     record = dict(row)

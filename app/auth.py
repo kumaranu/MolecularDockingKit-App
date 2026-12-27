@@ -178,7 +178,7 @@ def configure_account(app: FastAPI) -> None:
 
     @app.delete("/api/account/{kind}/{identifier}", status_code=204)
     def delete_account_data(kind: str, identifier: str) -> Response:
-        if kind not in {"comparisons", "docking-jobs", "md-runs", "targets", "projects", "project-compounds"}:
+        if kind not in {"comparisons", "docking-jobs", "md-runs", "fep-tasks", "targets", "projects", "project-compounds"}:
             raise HTTPException(404, "Account item not found.")
         try:
             deleted = jobs.delete_account_record(kind, identifier)
