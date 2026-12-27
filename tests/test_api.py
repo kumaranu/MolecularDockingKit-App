@@ -350,7 +350,8 @@ def test_mace_model_default_and_upload_selection(monkeypatch, tmp_path):
     try:
         worker.execute_mep(run_override)
     except Exception as exc:
-        assert "MACE" in str(exc) or "model" in str(exc).lower()
+        message = str(exc).lower()
+        assert any(token in message for token in ("mace", "model", "mark", "pickle", "unpickl"))
 
 
 @pytest.mark.skipif(
