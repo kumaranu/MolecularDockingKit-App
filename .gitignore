@@ -6,4 +6,6 @@ __pycache__/
 var/
 var-account/
 .rdock-env/
+models/*.model
+!models/MACE_model_cpu_double.model
 .vscode/*.log

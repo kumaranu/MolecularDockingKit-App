@@ -1,5 +1,6 @@
 import json
 import math
+import os
 import sqlite3
 from pathlib import Path
 
@@ -321,12 +322,87 @@ def test_execute_mep_worker_with_emt(monkeypatch, tmp_path):
     assert set(result["output_sha256"]) == {"path_xyz", "energies_csv", "metadata"}
 
 
-def test_mep_availability_submit_history_and_artifacts(monkeypatch, tmp_path):
+def test_mace_model_default_and_upload_selection(monkeypatch, tmp_path):
+    from app import jobs, worker
+
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    default_model = jobs.ROOT / "models" / "MACE_model_cpu_double.model"
+    assert default_model.is_file()
+
+    mace_calculators = pytest.importorskip("mace.calculators")
+    if not hasattr(mace_calculators, "MACECalculator"):
+        pytest.skip("MACE calculator is unavailable")
+
+    run_default = {
+        "id": "m" * 32,
+        "name": "MACE selection",
+        "reactant_xyz": "1\nReactant\nH -1.0 0.0 0.0\n",
+        "product_xyz": "1\nProduct\nH 1.0 0.0 0.0\n",
+        "config": json.dumps({
+            "images": 3,
+            "fmax": 0.05,
+            "steps": 0,
+            "spring": 0.1,
+            "interpolation": "linear",
+            "climb": False,
+            "calculator": "mace",
+            "model_b64": None,
+        }),
+    }
+    result = worker.execute_mep(run_default)
+    assert result["path_frames"] == 3
+    assert result["calculator"]["details"]["calculator"] == "mace"
+
+    override_bytes = b"trusted override model"
+    run_override = dict(run_default)
+    run_override["id"] = "u" * 32
+    config = json.loads(run_override["config"])
+    config["model_b64"] = override_bytes.decode("latin1")
+    run_override["config"] = json.dumps(config)
+    try:
+        worker.execute_mep(run_override)
+    except Exception as exc:
+        message = str(exc).lower()
+        assert any(token in message for token in ("mace", "model", "mark", "pickle", "unpickl"))
+
+
+@pytest.mark.skipif(
+    not os.environ.get("MDK_TEST_MACE_MODEL"),
+    reason="set MDK_TEST_MACE_MODEL to a trusted local MACE model for the real-model smoke test",
+)
+def test_mace_neb_real_model_smoke(monkeypatch, tmp_path):
+    from app import worker
+
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    model_path = Path(os.environ["MDK_TEST_MACE_MODEL"]).resolve(strict=True)
+    run = {
+        "id": "r" * 32,
+        "name": "MACE real model smoke",
+        "reactant_xyz": "1\nReactant\nH -1.0 0.0 0.0\n",
+        "product_xyz": "1\nProduct\nH 1.0 0.0 0.0\n",
+        "config": json.dumps({
+            "images": 3,
+            "fmax": 0.05,
+            "steps": 1,
+            "spring": 0.1,
+            "interpolation": "linear",
+            "climb": False,
+            "calculator": "mace",
+            "model_b64": model_path.read_bytes().decode("latin1"),
+        }),
+    }
+    result = worker.execute_mep(run)
+    assert result["workflow"] == "ASE NEB/CI-NEB minimum-energy path"
+    assert result["path_frames"] == 3
+    assert "energies_csv" in result
+
+
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
     availability = client.get("/api/mep")
     assert availability.status_code == 200
     assert set(availability.json()) >= {"enabled", "available", "mace_available", "limitations"}
+    assert "default_mace_model_available" in availability.json()
 
     project = client.get("/api/projects").json()[0]
     submitted = client.post(
@@ -351,6 +427,24 @@ def test_mep_availability_submit_history_and_artifacts(monkeypatch, tmp_path):
     assert len(runs) == 1
     assert runs[0]["id"] == run_id
     assert runs[0]["config"]["images"] == 5
+
+    mace_submitted = client.post(
+        f"/api/projects/{project['id']}/mep/runs",
+        json={
+            "name": "mace default model",
+            "reactant_xyz": "1\nReactant\nH -1.0 0.0 0.0\n",
+            "product_xyz": "1\nProduct\nH 1.0 0.0 0.0\n",
+            "images": 5,
+            "fmax": 0.05,
+            "steps": 50,
+            "spring": 0.1,
+            "interpolation": "linear",
+            "climb": True,
+            "calculator": "mace",
+            "model_b64": None,
+        },
+    )
+    assert mace_submitted.status_code == 202
 
     jobs.finish_mep_run(
         run_id,
@@ -380,6 +474,69 @@ def test_mep_availability_submit_history_and_artifacts(monkeypatch, tmp_path):
     analysis = client.get(f"/api/mep/runs/{run_id}/analysis")
     assert analysis.status_code == 200
     assert "forward_barrier_ev" in analysis.text
+
+
+def test_completed_mep_run_does_not_use_failed_ui(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    project = jobs.create_project("completed MEP", "3sxr")["id"]
+    run_id = jobs.create_mep_run(
+        project,
+        "completed run",
+        "1\nReactant\nH -1 0 0\n",
+        "1\nProduct\nH 1 0 0\n",
+        {
+            "images": 3,
+            "fmax": 0.05,
+            "steps": 50,
+            "spring": 0.1,
+            "interpolation": "linear",
+            "climb": True,
+            "calculator": "emt",
+            "model_b64": None,
+        },
+    )
+    jobs.finish_mep_run(run_id, result={"converged": True, "path_frames": 3, "highest_image": 1})
+    run = client.get(f"/api/mep/runs/{run_id}").json()
+    assert run["status"] == "completed"
+    assert run["error"] is None
+    assert run["result"]["converged"] is True
+
+
+def test_failed_mep_error_log_is_downloadable(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    project = jobs.create_project("MEP errors", "3sxr")["id"]
+    run_id = jobs.create_mep_run(
+        project,
+        "failed mace run",
+        "1\nReactant\nH -1 0 0\n",
+        "1\nProduct\nH 1 0 0\n",
+        {
+            "images": 5,
+            "fmax": 0.05,
+            "steps": 50,
+            "spring": 0.1,
+            "interpolation": "linear",
+            "climb": True,
+            "calculator": "mace",
+            "model_b64": None,
+        },
+    )
+    jobs.finish_mep_run(
+        run_id,
+        error="MACE model initialization failed",
+        result={"error_log": "RuntimeError: MACE model initialization failed\n\nTraceback:\nMACE test traceback\n"},
+    )
+    workdir = tmp_path / "mep-runs" / run_id / "neb-output"
+    workdir.mkdir(parents=True)
+    (workdir / "neb.log").write_text("partial NEB diagnostic\n", encoding="utf-8")
+    response = client.get(f"/api/mep/runs/{run_id}/error-log")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/plain")
+    assert "MACE model initialization failed" in response.text
+    assert "MACE test traceback" in response.text
+    assert "partial NEB diagnostic" in response.text
 
 
 def test_md_availability_and_run_history(monkeypatch, tmp_path):
@@ -505,6 +662,7 @@ def test_mep_viewer_controls_and_graphs_are_present():
     assert 'id="mep-product"' in html
     assert "short H-H bond" in html
     assert "stretched H-H bond" in html
+    assert 'id="mep-model-label"' in html
     assert 'id="mep-climb"' in html
     assert 'id="mep-energy-chart"' in html
     assert 'id="mep-convergence-chart"' in html
@@ -514,11 +672,13 @@ def test_mep_viewer_controls_and_graphs_are_present():
     assert "drawMepEnergyChart" in script
     assert "drawMepConvergenceChart" in script
     assert "splitXyzFrames" in script
+    assert "Validating NEB / CI-NEB inputs…" in script
     assert "/api/mep/runs/${runId}/frame/${frameIndex}/xyz" in script
     assert "mepFrameCache[frameIndex]" in script
     assert "mepViewer.addLine(" in script
     assert "let xyz = mepFrameCache[frameIndex]" in script
     assert "showMepRun(selectedMepRunId)" in script
+    assert "Fmax must be greater than zero" in script
 
 
 def test_md_viewer_uses_explicit_frames_and_ready_status():

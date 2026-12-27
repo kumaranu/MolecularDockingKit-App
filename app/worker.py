@@ -18,12 +18,13 @@ import sys
 import tempfile
 import time
 import resource
+import traceback
 from pathlib import Path
 
 from rdkit import Chem, rdBase
 from rdkit.Chem import AllChem, rdMolAlign
 
-from app import jobs, targets
+from app import fep, jobs, targets
 
 REFERENCE = jobs.ROOT / "static" / "3sxr.pdb"
 logger = logging.getLogger(__name__)
@@ -357,8 +358,6 @@ def execute_mep(run: dict) -> dict:
     calculator_metadata = {"calculator": calculator_name}
     if calculator_name == "mace":
         model_b64 = config_values.get("model_b64")
-        if not model_b64:
-            raise RuntimeError("A MACE model is required for MACE NEB calculations.")
         try:
             from mace.calculators import MACECalculator
         except ImportError as exc:
@@ -366,7 +365,17 @@ def execute_mep(run: dict) -> dict:
                 "MACE is unavailable. Install the MACE dependencies in the worker environment."
             ) from exc
         model_path = workdir / "trusted.model"
-        model_path.write_bytes(model_b64.encode("latin1"))
+        if model_b64:
+            model_path.write_bytes(model_b64.encode("latin1"))
+        else:
+            model_path_env = os.environ.get("MDK_MACE_MODEL")
+            default_model = Path(model_path_env) if model_path_env else jobs.ROOT / "models" / "MACE_model_cpu_double.model"
+            default_model = default_model.resolve()
+            if not default_model.is_file():
+                raise RuntimeError(
+                    "No MACE model override was uploaded and the server default MACE model is missing."
+                )
+            shutil.copyfile(default_model, model_path)
         calculator = MACECalculator(model_paths=[str(model_path)], device="cpu", default_dtype="float64")
         calculator_metadata.update({
             "model_sha256": hashlib.sha256(model_path.read_bytes()).hexdigest(),
@@ -438,6 +447,22 @@ def execute_mep(run: dict) -> dict:
             "metadata": hashlib.sha256(result.metadata.read_bytes()).hexdigest(),
         },
     }
+
+
+def execute_mep(run: dict) -> dict:
+    workdir = jobs.data_dir() / "mep-runs" / run["id"]
+    workdir.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    try:
+        return _execute_mep(run)
+    except BaseException as exc:
+        workdir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        log = workdir / "error.log"
+        log.write_text(
+            f"{type(exc).__name__}: {str(exc) or type(exc).__name__}\n\n"
+            f"{traceback.format_exc()}",
+            encoding="utf-8",
+        )
+        raise
 
 
 def execute_md(run: dict) -> dict:
@@ -686,9 +711,47 @@ def execute_mep_with_timeout(run: dict, workspace: str, timeout: float) -> dict:
         result_file.seek(0)
         response = json.load(result_file)
         if process.returncode != 0:
-            raise RuntimeError(response.get("error", f"MEP subprocess failed (exit {process.returncode})."))
+            detail = response.get("error", f"MEP subprocess failed (exit {process.returncode}).")
+            tb = response.get("traceback")
+            if tb:
+                detail = f"{detail}\n\nSubprocess traceback:\n{tb}"
+            raise RuntimeError(detail)
         if not isinstance(response.get("result"), dict):
             raise RuntimeError("MEP subprocess returned an invalid result.")
+        result = response["result"]
+        result["resource_usage"] = {
+            "elapsed_seconds": round(time.monotonic() - started_at, 3),
+            "timeout_seconds": timeout,
+        }
+        return result
+
+
+def execute_fep_with_timeout(task: dict, workspace: str, timeout: float) -> dict:
+    started_at = time.monotonic()
+    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", dir=jobs.data_dir()) as result_file:
+        process = subprocess.Popen(
+            [sys.executable, "-m", "app.worker", "--execute-job", str(result_file.fileno())],
+            stdin=subprocess.PIPE, text=True, pass_fds=(result_file.fileno(),),
+            start_new_session=True, preexec_fn=apply_job_resource_limits,
+        )
+        try:
+            process.communicate(json.dumps({"fep_task": task, "workspace": workspace}), timeout=timeout)
+        except BaseException:
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            process.wait()
+            raise
+        result_file.seek(0)
+        try:
+            response = json.load(result_file)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"FEP subprocess did not return a result (exit {process.returncode}).") from exc
+        if process.returncode:
+            raise RuntimeError(response.get("error", f"FEP subprocess failed (exit {process.returncode})."))
+        if not isinstance(response.get("result"), dict):
+            raise RuntimeError("FEP subprocess returned an invalid result.")
         result = response["result"]
         result["resource_usage"] = {
             "elapsed_seconds": round(time.monotonic() - started_at, 3),
@@ -784,7 +847,9 @@ def main() -> None:
             try:
                 payload = json.load(sys.stdin)
                 with jobs.account_workspace(payload["workspace"]):
-                    if "mep_run" in payload:
+                    if "fep_task" in payload:
+                        result = fep.execute(payload["fep_task"])
+                    elif "mep_run" in payload:
                         result = execute_mep(payload["mep_run"])
                     elif "md_run" in payload:
                         result = execute_md(payload["md_run"])
@@ -793,13 +858,21 @@ def main() -> None:
                 json.dump({"result": result}, result_file)
             except Exception as exc:
                 logger.exception("Docking subprocess failed")
-                json.dump({"error": str(exc) or type(exc).__name__}, result_file)
+                json.dump(
+                    {
+                        "error": str(exc) or type(exc).__name__,
+                        "traceback": traceback.format_exc(),
+                    },
+                    result_file,
+                )
                 raise SystemExit(1) from exc
         return
     timeout_value = os.environ.get("MDK_JOB_TIMEOUT_SECONDS")
     if timeout_value is not None and (not timeout_value.isascii() or not timeout_value.isdecimal() or int(timeout_value) < 1):
         parser.error("MDK_JOB_TIMEOUT_SECONDS must be a positive integer.")
     job_timeout = int(timeout_value) if timeout_value is not None else None
+    if os.environ.get("MDK_ENABLE_FEP") == "1" and job_timeout is None:
+        parser.error("MDK_JOB_TIMEOUT_SECONDS is required when MDK_ENABLE_FEP=1.")
     for limit_name in ("MDK_JOB_CPU_SECONDS", "MDK_JOB_MAX_RSS_MB", "MDK_JOB_MAX_OUTPUT_MB"):
         limit_value = os.environ.get(limit_name)
         if limit_value is not None and (
@@ -843,6 +916,7 @@ def main() -> None:
                         jobs.fail_interrupted_jobs()
                         jobs.fail_interrupted_md_runs()
                         jobs.fail_interrupted_mep_runs()
+                        jobs.fail_interrupted_fep_tasks()
                     initialized.add(workspace)
             if not ready:
                 print("Local docking worker ready.", flush=True)
@@ -886,12 +960,24 @@ def main() -> None:
                             jobs.finish_mep_run(
                                 mep_run["id"],
                                 error=f"MEP job exceeded its {job_timeout}-second time limit.",
+                                result={
+                                    "error_log": (
+                                        f"MEP job exceeded its {job_timeout}-second time limit.\n"
+                                        "Check var/mep-runs/<run-id>/ for partial NEB logs and artifacts.\n"
+                                    ),
+                                },
                             )
                         except Exception as exc:
                             logger.exception("MEP job %s failed", mep_run["id"])
                             jobs.finish_mep_run(
                                 mep_run["id"],
                                 error=str(exc) or type(exc).__name__,
+                                result={
+                                    "error_log": (
+                                        f"{type(exc).__name__}: {str(exc) or type(exc).__name__}\n\n"
+                                        f"{traceback.format_exc()}"
+                                    ),
+                                },
                             )
                         else:
                             jobs.finish_mep_run(mep_run["id"], result=result)
@@ -921,6 +1007,25 @@ def main() -> None:
                         else:
                             jobs.finish_md_run(md_run["id"], result=result)
                             print(f"MD {md_run['id']} completed.", flush=True)
+                        break
+                    fep_task = jobs.claim_fep_task() if os.environ.get("MDK_ENABLE_FEP") == "1" else None
+                    if fep_task:
+                        cursor = (index + 1) % len(workspaces)
+                        print(f"Running FEP task {fep_task['id']}.", flush=True)
+                        assert job_timeout is not None
+                        try:
+                            result = execute_fep_with_timeout(fep_task, workspaces[index], job_timeout)
+                        except subprocess.TimeoutExpired:
+                            logger.exception("FEP task %s timed out", fep_task["id"])
+                            jobs.finish_fep_task(
+                                fep_task["id"], error=f"FEP task exceeded its {job_timeout}-second time limit."
+                            )
+                        except Exception as exc:
+                            logger.exception("FEP task %s failed", fep_task["id"])
+                            jobs.finish_fep_task(fep_task["id"], error=str(exc) or type(exc).__name__)
+                        else:
+                            jobs.finish_fep_task(fep_task["id"], result=result)
+                            print(f"FEP task {fep_task['id']} completed.", flush=True)
                         break
             if args.once:
                 return
