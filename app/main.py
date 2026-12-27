@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import base64
+import importlib.util
 import io
 import json
 import logging
 import math
 import os
+import shutil
 from datetime import datetime, timezone
 from importlib.metadata import version
 from pathlib import Path
@@ -23,7 +25,7 @@ from rdkit.Chem import AllChem, DataStructs, Draw
 
 from MolecularDockingKit.drug_properties import calculate_drug_properties
 from qsar_models.descriptors import DescriptorCalculator
-from app import admet, auth, benchmark_cases, jobs, targets
+from app import admet, auth, benchmark_cases, fep, jobs, targets
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PUBLIC_TARGET_BYTES = 100_000_000
@@ -100,6 +102,18 @@ class MEPRunRequest(BaseModel):
     climb: bool = True
     calculator: Literal["emt", "mace"] = "emt"
     model_b64: str | None = None
+
+
+class FEPPlanRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    protein: str = Field(min_length=1, max_length=fep.MAX_INPUT_BYTES)
+    ligands: str = Field(min_length=1, max_length=fep.MAX_INPUT_BYTES)
+    repeats: int = Field(default=3, ge=2, le=10)
+
+
+class FEPLegRequest(BaseModel):
+    index: int = Field(ge=0, le=199)
+    reviewed: Literal[True]
 
 
 class CustomTargetRequest(BaseModel):
@@ -214,6 +228,145 @@ def mep_availability() -> dict:
             "Convergence is not proof of a transition state or validated reaction barrier.",
         ],
     }
+
+
+@app.get("/api/fep")
+def fep_availability() -> dict:
+    available = importlib.util.find_spec("fep_workflows") is not None
+    backend_available = shutil.which("openfe") is not None
+    timeout = os.environ.get("MDK_JOB_TIMEOUT_SECONDS", "")
+    timeout_available = timeout.isascii() and timeout.isdecimal() and int(timeout) > 0
+    return {
+        "enabled": (
+            os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1"
+            and os.environ.get("MDK_ENABLE_FEP") == "1"
+            and available and backend_available and timeout_available
+        ),
+        "available": available,
+        "backend_available": backend_available,
+        "timeout_configured": timeout_available,
+        "limitations": [
+            "Research use only; FEP workflows and results are not scientifically validated.",
+            "Prepared aligned protein and ligand structures require expert review.",
+            "Successful jobs do not establish convergence or experimental binding affinity.",
+        ],
+    }
+
+
+def require_fep() -> None:
+    require_local_jobs()
+    if not fep_availability()["enabled"]:
+        raise HTTPException(503, "FEP is disabled or its package, OpenFE, or worker timeout is unavailable.")
+
+
+def fep_queue(project_id: str, name: str, kind: str, payload: dict, **kwargs) -> dict:
+    try:
+        task_id = jobs.create_fep_task(project_id, name, kind, payload, **kwargs)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except jobs.DailyJobLimitExceeded as exc:
+        raise HTTPException(429, str(exc)) from exc
+    except jobs.StorageLimitExceeded as exc:
+        raise HTTPException(413, str(exc)) from exc
+    return {"id": task_id, "status": "queued"}
+
+
+@app.post("/api/projects/{project_id}/fep/plans", status_code=202)
+def submit_fep_plan(project_id: str, request: FEPPlanRequest) -> dict:
+    require_fep()
+    try:
+        fep.validate_inputs(request.protein, request.ligands)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return fep_queue(project_id, request.name, "plan", {
+        "protein": request.protein, "ligands": request.ligands, "repeats": request.repeats,
+    })
+
+
+@app.get("/api/projects/{project_id}/fep/tasks")
+def fep_tasks(project_id: str) -> list[dict]:
+    require_local_jobs()
+    return jobs.list_fep_tasks(project_id)
+
+
+@app.get("/api/fep/tasks/{task_id}")
+def fep_task(task_id: str) -> dict:
+    require_local_jobs()
+    task = jobs.get_fep_task(task_id)
+    if task is None:
+        raise HTTPException(404, "FEP task not found.")
+    return task
+
+
+@app.post("/api/fep/plans/{plan_id}/legs", status_code=202)
+def submit_fep_leg(plan_id: str, request: FEPLegRequest) -> dict:
+    require_fep()
+    plan = fep_task(plan_id)
+    return fep_queue(
+        plan["project_id"], plan["name"], "leg", {},
+        plan_id=plan_id, leg_index=request.index,
+    )
+
+
+@app.post("/api/fep/plans/{plan_id}/gather", status_code=202)
+def submit_fep_gather(plan_id: str) -> dict:
+    require_fep()
+    plan = fep_task(plan_id)
+    return fep_queue(plan["project_id"], plan["name"], "gather", {}, plan_id=plan_id)
+
+
+@app.delete("/api/fep/tasks/{task_id}", status_code=204)
+def delete_fep_task(task_id: str) -> Response:
+    require_local_jobs()
+    try:
+        deleted = jobs.delete_account_record("fep-tasks", task_id)
+    except jobs.AccountDataConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if not deleted:
+        raise HTTPException(404, "FEP task not found.")
+    return Response(status_code=204)
+
+
+def fep_file(path: Path, filename: str, media_type: str) -> FileResponse:
+    root = (jobs.data_dir() / "fep-runs").resolve()
+    if path.is_symlink() or not path.is_file() or not path.resolve().is_relative_to(root):
+        raise HTTPException(404, "FEP artifact not found.")
+    return FileResponse(
+        path, media_type=media_type, filename=filename, headers={"Cache-Control": "no-store"}
+    )
+
+
+@app.get("/api/fep/plans/{plan_id}/transformations/{index}")
+def download_fep_transformation(plan_id: str, index: int) -> FileResponse:
+    plan = fep_task(plan_id)
+    if plan["kind"] != "plan" or plan["status"] != "completed":
+        raise HTTPException(404, "Completed FEP plan not found.")
+    try:
+        path = fep.transformation_path(plan, index)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return fep_file(path, path.name, "application/json")
+
+
+@app.get("/api/fep/tasks/{task_id}/artifact/{artifact}")
+def download_fep_artifact(task_id: str, artifact: str) -> FileResponse:
+    task = fep_task(task_id)
+    if task["status"] != "completed":
+        raise HTTPException(404, "Completed FEP artifact not found.")
+    paths = {
+        ("plan", "network"): ("network/ligand_network.graphml", "application/graphml+xml"),
+        ("plan", "manifest"): ("network/fep-workflows.json", "application/json"),
+        ("leg", "result"): ("run/result.json", "application/json"),
+        ("leg", "manifest"): ("run/fep-workflows.json", "application/json"),
+        ("gather", "result"): ("ddg.tsv", "text/tab-separated-values"),
+    }
+    entry = paths.get((task["kind"], artifact))
+    if entry is None:
+        raise HTTPException(404, "FEP artifact not found.")
+    path = fep.task_dir(task_id) / entry[0]
+    return fep_file(path, f"fep-{task_id}-{path.name}", entry[1])
 
 
 @app.post("/api/projects/{project_id}/mep/runs", status_code=202)

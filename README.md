@@ -209,6 +209,67 @@ in Keycloak.
 Comparison supports molecules with at most 150 atoms each.
 Additional molecular descriptors come from ChemDiscoveryML (using RDKit).
 
+## Relative binding free energy (FEP)
+
+The optional FEP section plans OpenFE protein–ligand RBFE networks, queues
+individual complex and solvent legs, and gathers a relative ΔΔG table.
+It is **research-only and not scientifically validated**. Docking poses are
+not automatically FEP-ready, and completed jobs do not establish convergence,
+binding affinity, efficacy, or safety. Review preparation, atom mappings,
+sampling, uncertainty and results against experiment.
+
+Install [OpenFE](https://docs.openfree.energy/en/stable/installation.html) in a
+compatible app/worker environment (the app requires Python 3.10–3.12), including
+the app's existing rDock/Open Babel worker prerequisites. Install the pinned
+workflow package in that same environment:
+
+```bash
+python -m pip install -e '.[fep]'
+openfe --version
+```
+
+In **both** the app and worker environments, set the following before starting
+them. The timeout is mandatory for FEP and also applies to the app's other
+worker jobs; choose a value appropriate for your resources.
+
+```bash
+export MDK_ENABLE_LOCAL_JOBS=1
+export MDK_ENABLE_FEP=1
+export MDK_JOB_TIMEOUT_SECONDS=86400
+# App:    uvicorn app.main:app --host 127.0.0.1 --port 8000
+# Worker: python -m app.worker
+```
+
+The app and worker must use the same compatible Python environment and have
+`openfe` on `PATH`. Account mode also requires its usual settings in both.
+This is not a security sandbox. FEP is disabled unless explicitly enabled;
+do not expose the worker to untrusted users. A leg may run for hours or longer
+and blocks this single worker. OpenMM hardware and installation requirements
+depend on your environment. The timeout kills the worker subprocess group;
+failed or interrupted tasks may leave partial files and cannot be resumed in
+the app.
+
+Supply a prepared protein PDB and a multi-record SDF of 2–20 related, named,
+aligned ligand poses, at most 5 MB combined. Ligand names must be unique and
+contain only letters, digits, dot, underscore or hyphen. The app does not
+prepare or scientifically validate structures, protonation, cofactors,
+force fields, or poses. After a plan completes, download and inspect the
+network and transformation JSONs before confirming and queuing each leg.
+Failed legs can be retried. Gather becomes available only when every planned
+leg has completed; this is a completeness check, not a convergence check.
+Each leg runs at least two repeats (three by default); independent repeats
+within a leg cannot currently be scheduled separately through the app.
+OpenFE results and provenance are downloadable from the FEP task list.
+Detailed simulation files and diagnostics remain under `fep-runs/<task-id>/`
+in the workspace data directory; inspect worker console output for failures.
+
+Each plan, leg and gather counts against the account's daily job limit.
+The account storage check includes FEP files at submission time but is not a
+hard runtime disk quota; provision and monitor storage separately.
+Account exports include FEP input and task records, **not** the on-disk
+simulation files: download results and back up those files separately.
+Delete dependent legs and reports before deleting their plan.
+
 ### Custom QSAR research data
 
 Custom QSAR training is not enabled until labeled data have been reviewed.

@@ -26,6 +26,9 @@ let mepViewer = null;
 let mepFrameRenderToken = 0;
 let mepFrameCache = [];
 let mepSelectedRunStatus = null;
+let fepEnabled = false;
+let fepTasks = [];
+let selectedFepPlanId = null;
 let mdViewer = null;
 let mdFrames = [];
 let mdFrameIndex = 0;
@@ -335,6 +338,7 @@ function setProjectBusy(busy) {
   for (const id of ["save-compounds", "dock", "run-md"]) {
     byId(id).disabled = busy || !workspaceEnabled || !currentProjectId;
   }
+  byId("fep-plan").disabled = busy || !fepEnabled || !workspaceEnabled || !currentProjectId;
 }
 
 function setLocation(jobId = null) {
@@ -381,6 +385,9 @@ async function loadProject(projectId, jobId = null) {
     await refreshHistory();
     await refreshMdRuns();
     await refreshMepRuns();
+    selectedFepPlanId = null;
+    byId("fep-reviewed").checked = false;
+    await refreshFepTasks();
   } finally {
     setProjectBusy(false);
   }
@@ -605,6 +612,165 @@ function renderBatchHistory() {
   byId("export-batch-csv").disabled = jobs.length === 0;
   byId("export-batch-json").disabled = jobs.length === 0;
   return jobs;
+}
+
+function renderFepPlan() {
+  const plan = fepTasks.find((task) => task.id === selectedFepPlanId && task.kind === "plan");
+  const details = byId("fep-plan-details");
+  details.hidden = !plan || plan.status !== "completed";
+  if (details.hidden) return;
+  const transformations = plan.result.transformations;
+  const select = byId("fep-leg");
+  const previous = select.value;
+  select.replaceChildren();
+  for (const [index, name] of transformations.entries()) {
+    const option = document.createElement("option");
+    option.value = String(index);
+    const leg = fepTasks.find((task) =>
+      task.kind === "leg" && task.plan_id === plan.id && task.leg_index === index &&
+      task.status !== "failed");
+    option.textContent = `${name}${leg ? ` · ${leg.status}` : ""}`;
+    select.appendChild(option);
+  }
+  if ([...select.options].some((option) => option.value === previous)) select.value = previous;
+  byId("fep-selected-plan").textContent = `Plan: ${plan.name}`;
+  byId("fep-network-download").href = `/api/fep/tasks/${plan.id}/artifact/network`;
+  byId("fep-plan-manifest").href = `/api/fep/tasks/${plan.id}/artifact/manifest`;
+  const index = Number(select.value);
+  byId("fep-transformation-download").href = `/api/fep/plans/${plan.id}/transformations/${index}`;
+  const legs = fepTasks.filter((task) => task.kind === "leg" && task.plan_id === plan.id);
+  const current = legs.find((task) => task.leg_index === index && task.status !== "failed");
+  const completed = new Set(legs.filter((task) => task.status === "completed").map((task) => task.leg_index));
+  const reportPending = fepTasks.some((task) =>
+    task.kind === "gather" && task.plan_id === plan.id && ["queued", "running"].includes(task.status));
+  byId("fep-run-leg").disabled = !fepEnabled || !byId("fep-reviewed").checked || !!current;
+  byId("fep-gather").disabled = !fepEnabled || completed.size !== transformations.length || reportPending;
+  byId("fep-plan-status").textContent =
+    `${completed.size} of ${transformations.length} legs completed. Inspect all diagnostics and convergence; completion is not validation.`;
+}
+
+async function refreshFepTasks() {
+  if (!currentProjectId) return;
+  const projectId = currentProjectId;
+  try {
+    const tasks = await requestJson(`/api/projects/${projectId}/fep/tasks`);
+    if (projectId !== currentProjectId) return;
+    fepTasks = tasks;
+    const body = byId("fep-history");
+    body.replaceChildren();
+    for (const task of fepTasks) {
+      const row = document.createElement("tr");
+      for (const value of [
+        task.name,
+        task.kind === "leg" ? `Leg ${task.leg_index + 1}` : task.kind,
+        task.status,
+        task.error || task.result?.transformation || "",
+      ]) {
+        const cell = document.createElement("td");
+        cell.textContent = value;
+        row.appendChild(cell);
+      }
+      const actions = document.createElement("td");
+      if (task.kind === "plan" && task.status === "completed") {
+        const select = document.createElement("button");
+        select.className = "text-button";
+        select.type = "button";
+        select.textContent = "Select";
+        select.addEventListener("click", () => {
+          selectedFepPlanId = task.id;
+          byId("fep-reviewed").checked = false;
+          renderFepPlan();
+        });
+        actions.appendChild(select);
+      }
+      if (task.status === "completed" && task.kind !== "plan") {
+        const download = document.createElement("a");
+        download.href = `/api/fep/tasks/${task.id}/artifact/result`;
+        download.textContent = "Download result";
+        actions.appendChild(download);
+        if (task.kind === "leg") {
+          const provenance = document.createElement("a");
+          provenance.href = `/api/fep/tasks/${task.id}/artifact/manifest`;
+          provenance.textContent = " Provenance";
+          actions.appendChild(provenance);
+        }
+      }
+      if (["completed", "failed"].includes(task.status)) {
+        const remove = document.createElement("button");
+        remove.className = "text-button";
+        remove.type = "button";
+        remove.textContent = "Delete";
+        remove.addEventListener("click", async () => {
+          if (!confirm("Permanently delete this FEP task and its files?")) return;
+          try {
+            const response = await fetch(`/api/fep/tasks/${task.id}`, { method: "DELETE" });
+            if (!response.ok) {
+              const error = await response.json();
+              throw new Error(error.detail || "Could not delete the task.");
+            }
+            if (selectedFepPlanId === task.id) selectedFepPlanId = null;
+            await refreshFepTasks();
+          } catch (error) {
+            byId("fep-status").textContent = error.message;
+          }
+        });
+        actions.appendChild(remove);
+      }
+      row.appendChild(actions);
+      body.appendChild(row);
+    }
+    renderFepPlan();
+  } catch (error) {
+    if (projectId === currentProjectId) byId("fep-status").textContent = `Could not load FEP tasks: ${error.message}`;
+  }
+}
+
+async function planFep() {
+  try {
+    if (!currentProjectId) throw new Error("Select a project first.");
+    const protein = byId("fep-protein").files[0];
+    const ligands = byId("fep-ligands").files[0];
+    if (!protein || !ligands) throw new Error("Select both a protein PDB and a ligand SDF.");
+    if (protein.size + ligands.size > 5000000) throw new Error("Combined FEP inputs exceed 5 MB.");
+    const projectId = currentProjectId;
+    byId("fep-plan").disabled = true;
+    const result = await requestJson(`/api/projects/${projectId}/fep/plans`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: byId("fep-name").value, protein: await protein.text(), ligands: await ligands.text(),
+        repeats: Number(byId("fep-repeats").value),
+      }),
+    });
+    if (projectId === currentProjectId) {
+      byId("fep-status").textContent = `Plan ${result.id} queued.`;
+      await refreshFepTasks();
+    }
+    await refreshDailyQuota();
+  } catch (error) {
+    byId("fep-status").textContent = `Could not queue FEP plan: ${error.message}`;
+  } finally {
+    byId("fep-plan").disabled = !fepEnabled || !workspaceEnabled || !currentProjectId;
+  }
+}
+
+async function submitFepStage(stage) {
+  if (!selectedFepPlanId) return;
+  const planId = selectedFepPlanId;
+  try {
+    const options = { method: "POST" };
+    if (stage === "legs") {
+      options.headers = { "Content-Type": "application/json" };
+      options.body = JSON.stringify({ index: Number(byId("fep-leg").value), reviewed: byId("fep-reviewed").checked });
+    }
+    const result = await requestJson(`/api/fep/plans/${planId}/${stage}`, options);
+    byId("fep-status").textContent = `FEP task ${result.id} queued.`;
+    byId("fep-reviewed").checked = false;
+    await refreshFepTasks();
+    await refreshDailyQuota();
+  } catch (error) {
+    byId("fep-status").textContent = `Could not queue FEP task: ${error.message}`;
+  }
 }
 
 async function refreshMepRuns() {
@@ -1855,6 +2021,7 @@ async function initialize() {
           refreshHistory();
           refreshMdRuns();
           refreshMepRuns();
+          refreshFepTasks();
         }
       }, 3000);
     } else {
@@ -1892,6 +2059,17 @@ async function initialize() {
   } catch (error) {
     byId("mep-availability").textContent = error.message;
   }
+  try {
+    const availability = await requestJson("/api/fep");
+    fepEnabled = availability.enabled;
+    byId("fep-availability").textContent = fepEnabled
+      ? "FEP enabled · separate worker and timeout required"
+      : "FEP disabled · configure OpenFE, the FEP package, opt-in and worker timeout";
+    byId("fep-plan").disabled = !fepEnabled || !workspaceEnabled || !currentProjectId;
+    renderFepPlan();
+  } catch (error) {
+    byId("fep-availability").textContent = error.message;
+  }
   if (!currentProjectId && targetCatalog.length) updateTarget();
   loadBenchmarkCases();
 }
@@ -1900,6 +2078,15 @@ byId("load-example").addEventListener("click", loadTargetExamples);
 byId("run").addEventListener("click", runAnalysis);
 byId("download").addEventListener("click", downloadResult);
 byId("dock").addEventListener("click", runDocking);
+byId("fep-plan").addEventListener("click", planFep);
+byId("fep-refresh").addEventListener("click", refreshFepTasks);
+byId("fep-leg").addEventListener("change", () => {
+  byId("fep-reviewed").checked = false;
+  renderFepPlan();
+});
+byId("fep-reviewed").addEventListener("change", renderFepPlan);
+byId("fep-run-leg").addEventListener("click", () => submitFepStage("legs"));
+byId("fep-gather").addEventListener("click", () => submitFepStage("gather"));
 byId("run-mep").addEventListener("click", runMEP);
 byId("refresh-mep").addEventListener("click", refreshMepRuns);
 byId("mep-calculator").addEventListener("change", (event) => {

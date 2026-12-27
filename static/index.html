@@ -106,6 +106,30 @@
         <div id="md-status" role="status" aria-live="polite"></div>
       </article>
       <article class="card results-card">
+        <div class="section-header"><div><div class="overline">FEP &nbsp; RESEARCH</div><h2>Relative binding free energy</h2><p>OpenFE/OpenMM protein–ligand RBFE. Results require expert review and experimental validation.</p></div><span class="tag">UNVALIDATED</span></div>
+        <p class="target-intro">Upload a prepared protein PDB and a multi-ligand SDF with aligned bound poses. Ligand names must be unique and use letters, digits, dot, underscore or hyphen. Maximum 20 ligands and 5 MB combined. Docking poses are not automatically FEP-ready.</p>
+        <div class="mep-controls">
+          <label>Plan name <input id="fep-name" type="text" maxlength="80" value="RBFE network"></label>
+          <label>Prepared protein PDB <input id="fep-protein" type="file" accept=".pdb"></label>
+          <label>Prepared ligand poses SDF <input id="fep-ligands" type="file" accept=".sdf,.sd"></label>
+          <label>Repeats per leg <input id="fep-repeats" type="number" min="2" max="10" value="3"></label>
+        </div>
+        <p class="target-intro">Simulations can take hours or longer and occupy the single worker. At least two repeats are required; three are recommended. Inspect atom mappings, all failures, sampling and convergence.</p>
+        <div class="analysis-footer"><span id="fep-availability" class="target-intro">Checking FEP availability…</span><button id="fep-plan" class="secondary-button" type="button" disabled>Plan RBFE network</button></div>
+        <div id="fep-status" role="status" aria-live="polite"></div>
+        <div class="section-header nested-disclosure"><div><h3>FEP tasks</h3><p>Plan, run each complex and solvent leg, then gather ΔΔG.</p></div><button id="fep-refresh" class="secondary-button" type="button">Refresh</button></div>
+        <div class="table-wrap"><table class="job-table"><thead><tr><th>PLAN</th><th>STAGE</th><th>STATUS</th><th>DETAIL</th><th>ACTIONS</th></tr></thead><tbody id="fep-history"></tbody></table></div>
+        <div id="fep-plan-details" hidden>
+          <h3 id="fep-selected-plan"></h3>
+          <div class="analysis-footer"><a id="fep-network-download">Download ligand network</a><a id="fep-plan-manifest">Download plan provenance</a></div>
+          <label>Transformation <select id="fep-leg"></select></label>
+          <a id="fep-transformation-download">Download transformation JSON</a>
+          <label class="checkbox"><input id="fep-reviewed" type="checkbox"> I reviewed the prepared structures, network and atom mapping for this transformation.</label>
+          <div class="analysis-footer"><button id="fep-run-leg" class="secondary-button" type="button" disabled>Queue selected leg</button><button id="fep-gather" class="secondary-button" type="button" disabled>Gather completed legs</button></div>
+          <p id="fep-plan-status" class="target-intro"></p>
+        </div>
+      </article>
+      <article class="card results-card">
         <div class="section-header"><div><div class="overline">06 &nbsp; TS / MEP</div><h2>ASE transition-state and minimum-energy paths</h2><p>NEB and climbing-image NEB for isolated systems. Convergence is not transition-state validation.</p></div><span class="tag">RESEARCH</span></div>
         <div class="mep-controls">
           <label>Run name <input id="mep-name" type="text" value="H2 bond stretch"></label>

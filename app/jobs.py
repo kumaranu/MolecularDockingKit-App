@@ -152,6 +152,15 @@ def connect() -> sqlite3.Connection:
             result TEXT, error TEXT
         )"""
     )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS fep_tasks (
+            id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL,
+            kind TEXT NOT NULL, plan_id TEXT, leg_index INTEGER,
+            payload TEXT NOT NULL, status TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            result TEXT, error TEXT
+        )"""
+    )
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_submissions'").fetchone():
         db.execute("CREATE TABLE job_submissions (day TEXT PRIMARY KEY, count INTEGER NOT NULL)")
         db.execute(
@@ -356,6 +365,25 @@ def delete_account_record(kind: str, identifier: str) -> bool:
                 shutil.rmtree(path)
             db.execute("DELETE FROM mep_runs WHERE id = ?", (identifier,))
             return True
+        if kind == "fep-tasks":
+            task = db.execute("SELECT status FROM fep_tasks WHERE id = ?", (identifier,)).fetchone()
+            if task is None:
+                return False
+            if task["status"] not in {"completed", "failed"}:
+                raise AccountDataConflict("Queued or running FEP tasks cannot be deleted.")
+            if db.execute("SELECT 1 FROM fep_tasks WHERE plan_id = ?", (identifier,)).fetchone():
+                raise AccountDataConflict("Delete this plan's FEP legs and reports first.")
+            if db.execute(
+                "SELECT 1 FROM fep_tasks WHERE kind = 'gather' AND status IN ('queued', 'running') "
+                "AND EXISTS (SELECT 1 FROM json_each(fep_tasks.payload, '$.run_ids') WHERE value = ?)",
+                (identifier,),
+            ).fetchone():
+                raise AccountDataConflict("A queued or running FEP report uses this leg.")
+            path = _job_directory_for_deletion("fep-runs", identifier)
+            if path is not None:
+                shutil.rmtree(path)
+            db.execute("DELETE FROM fep_tasks WHERE id = ?", (identifier,))
+            return True
         if kind == "targets":
             if not db.execute("SELECT 1 FROM custom_targets WHERE id = ?", (identifier,)).fetchone():
                 return False
@@ -373,6 +401,8 @@ def delete_account_record(kind: str, identifier: str) -> bool:
                 raise AccountDataConflict("Built-in projects cannot be deleted; clear their saved compounds instead.")
             if db.execute("SELECT 1 FROM jobs WHERE project_id = ?", (identifier,)).fetchone():
                 raise AccountDataConflict("Delete the project's jobs first.")
+            if db.execute("SELECT 1 FROM fep_tasks WHERE project_id = ?", (identifier,)).fetchone():
+                raise AccountDataConflict("Delete the project's FEP tasks first.")
             db.execute("DELETE FROM projects WHERE id = ?", (identifier,))
             return True
         if kind == "project-compounds":
@@ -390,7 +420,7 @@ def account_storage_bytes() -> int:
     root = data_dir()
     paths = [root / name for name in (
         "jobs.sqlite3", "jobs.sqlite3-wal", "jobs.sqlite3-shm", "jobs.sqlite3-journal",
-        "jobs", "batches", "target-inputs", "md-runs", "mep-runs",
+        "jobs", "batches", "target-inputs", "md-runs", "mep-runs", "fep-runs",
     )]
     total = 0
     while paths:
@@ -455,6 +485,9 @@ def account_dashboard() -> dict:
                FROM md_runs LEFT JOIN projects ON md_runs.project_id = projects.id
                ORDER BY md_runs.rowid DESC"""
         ).fetchall()
+        fep_tasks = [dict(row) for row in db.execute(
+            "SELECT id, name, kind, status, created_at FROM fep_tasks ORDER BY rowid DESC"
+        )]
     docking_jobs = []
     for row in rows:
         job = dict(row)
@@ -481,6 +514,7 @@ def account_dashboard() -> dict:
         "comparisons": comparisons,
         "docking_jobs": docking_jobs,
         "md_runs": md_runs,
+        "fep_tasks": fep_tasks,
     }
 
 
@@ -596,6 +630,126 @@ def create_mep_run(
                ON CONFLICT(day) DO UPDATE SET count = count + 1"""
         )
     return run_id
+
+
+def create_fep_task(
+    project_id: str, name: str, kind: str, payload: dict, *,
+    plan_id: str | None = None, leg_index: int | None = None,
+) -> str:
+    """Queue one FEP stage, checking dependencies within the same transaction."""
+    task_id = uuid.uuid4().hex
+    enforce_account_storage_limit(len(json.dumps(payload).encode("utf-8")))
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        if not db.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone():
+            raise LookupError("Project not found.")
+        if kind in {"leg", "gather"}:
+            plan = db.execute(
+                "SELECT * FROM fep_tasks WHERE id = ? AND project_id = ? AND kind = 'plan'",
+                (plan_id, project_id),
+            ).fetchone()
+            if plan is None:
+                raise LookupError("FEP plan not found.")
+            if plan["status"] != "completed" or not plan["result"]:
+                raise ValueError("The FEP plan must complete before queuing this stage.")
+            transformations = json.loads(plan["result"])["transformations"]
+            if kind == "leg":
+                if leg_index is None or leg_index < 0 or leg_index >= len(transformations):
+                    raise ValueError("Invalid transformation index.")
+                if db.execute(
+                    "SELECT 1 FROM fep_tasks WHERE plan_id = ? AND kind = 'leg' AND leg_index = ? "
+                    "AND status IN ('queued', 'running', 'completed')",
+                    (plan_id, leg_index),
+                ).fetchone():
+                    raise ValueError("This leg is already queued, running, or completed.")
+            else:
+                if db.execute(
+                    "SELECT 1 FROM fep_tasks WHERE plan_id = ? AND kind = 'gather' "
+                    "AND status IN ('queued', 'running')", (plan_id,),
+                ).fetchone():
+                    raise ValueError("A report for this plan is already queued or running.")
+                completed = db.execute(
+                    "SELECT id, leg_index FROM fep_tasks WHERE plan_id = ? AND kind = 'leg' "
+                    "AND status = 'completed' ORDER BY leg_index",
+                    (plan_id,),
+                ).fetchall()
+                if [row["leg_index"] for row in completed] != list(range(len(transformations))):
+                    raise ValueError("Every planned complex and solvent leg must complete before gathering.")
+                payload = {"run_ids": [row["id"] for row in completed]}
+        elif kind != "plan":
+            raise ValueError("Invalid FEP task kind.")
+        if os.environ.get("MDK_LOCAL_ACCOUNT") == "1":
+            submitted, _ = _daily_job_usage(db)
+            if submitted + 1 > ACCOUNT_DAILY_JOB_LIMIT:
+                raise DailyJobLimitExceeded(
+                    f"Daily limit of {ACCOUNT_DAILY_JOB_LIMIT} jobs would be exceeded; it resets at midnight UTC."
+                )
+        db.execute(
+            """INSERT INTO fep_tasks
+               (id, project_id, name, kind, plan_id, leg_index, payload, status)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'queued')""",
+            (task_id, project_id, name, kind, plan_id, leg_index, json.dumps(payload)),
+        )
+        db.execute(
+            """INSERT INTO job_submissions (day, count) VALUES (date('now'), 1)
+               ON CONFLICT(day) DO UPDATE SET count = count + 1"""
+        )
+    return task_id
+
+
+def _fep_task(row: sqlite3.Row, *, include_payload: bool = False) -> dict:
+    task = dict(row)
+    if include_payload:
+        task["payload"] = json.loads(task["payload"])
+    task["result"] = json.loads(task["result"]) if task["result"] else None
+    return task
+
+
+def get_fep_task(task_id: str, *, include_payload: bool = False) -> dict | None:
+    columns = "*" if include_payload else (
+        "id, project_id, name, kind, plan_id, leg_index, status, created_at, result, error"
+    )
+    with closing(connect()) as db:
+        row = db.execute(f"SELECT {columns} FROM fep_tasks WHERE id = ?", (task_id,)).fetchone()
+    return _fep_task(row, include_payload=include_payload) if row is not None else None
+
+
+def list_fep_tasks(project_id: str) -> list[dict]:
+    with closing(connect()) as db:
+        rows = db.execute(
+            "SELECT id, project_id, name, kind, plan_id, leg_index, status, created_at, result, error "
+            "FROM fep_tasks WHERE project_id = ? ORDER BY rowid DESC", (project_id,)
+        ).fetchall()
+    return [_fep_task(row) for row in rows]
+
+
+def claim_fep_task() -> dict | None:
+    with closing(connect()) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT * FROM fep_tasks WHERE status = 'queued' ORDER BY rowid LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        db.execute("UPDATE fep_tasks SET status = 'running' WHERE id = ?", (row["id"],))
+        return _fep_task(row, include_payload=True)
+
+
+def finish_fep_task(task_id: str, *, result: dict | None = None, error: str | None = None) -> None:
+    with closing(connect()) as db, db:
+        db.execute(
+            "UPDATE fep_tasks SET status = ?, result = ?, error = ? WHERE id = ?",
+            ("failed" if error else "completed", json.dumps(result) if result is not None else None,
+             error, task_id),
+        )
+
+
+def fail_interrupted_fep_tasks() -> None:
+    with closing(connect()) as db, db:
+        db.execute(
+            "UPDATE fep_tasks SET status = 'failed', error = 'Worker stopped before this FEP task completed.' "
+            "WHERE status = 'running'"
+        )
 
 
 def list_md_runs(project_id: str) -> list[dict]:
