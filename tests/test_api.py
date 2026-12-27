@@ -306,6 +306,18 @@ def test_execute_mep_worker_with_emt(monkeypatch, tmp_path):
     assert result["path_frames"] == 5
     assert "relative_to_reactant_eV" in result["energies_csv"]
     assert result["highest_image"] >= 0
+    assert set(result["analysis"]) == {
+        "reactant_relative_ev",
+        "product_relative_ev",
+        "highest_image_relative_ev",
+        "forward_barrier_ev",
+        "reverse_barrier_ev",
+        "barrier_asymmetry_ev",
+        "energy_range_ev",
+        "highest_stage_residual_ev_per_a",
+        "image_count",
+    }
+    assert "forward_barrier_ev" in result["analysis_csv"]
     assert set(result["output_sha256"]) == {"path_xyz", "energies_csv", "metadata"}
 
 
@@ -353,6 +365,7 @@ def test_mep_availability_submit_history_and_artifacts(monkeypatch, tmp_path):
                 "1\nFrame 4\nH 1.0 0.0 0.0\n"
             ),
             "energies_csv": "image,energy_eV,relative_to_reactant_eV\n0,0,0\n1,1,1\n",
+            "analysis_csv": "metric,value,unit\nforward_barrier_ev,1.0,eV\n",
             "metadata": {"stages": [], "converged": True},
             "stages": [],
             "limitations": [],
@@ -364,6 +377,9 @@ def test_mep_availability_submit_history_and_artifacts(monkeypatch, tmp_path):
     energy = client.get(f"/api/mep/runs/{run_id}/energies")
     assert energy.status_code == 200
     assert "relative_to_reactant_eV" in energy.text
+    analysis = client.get(f"/api/mep/runs/{run_id}/analysis")
+    assert analysis.status_code == 200
+    assert "forward_barrier_ev" in analysis.text
 
 
 def test_md_availability_and_run_history(monkeypatch, tmp_path):
@@ -492,6 +508,9 @@ def test_mep_viewer_controls_and_graphs_are_present():
     assert 'id="mep-climb"' in html
     assert 'id="mep-energy-chart"' in html
     assert 'id="mep-convergence-chart"' in html
+    assert 'id="mep-analysis-summary"' in html
+    assert 'id="mep-image-analysis"' in html
+    assert 'id="mep-energy-unit"' in html
     assert "drawMepEnergyChart" in script
     assert "drawMepConvergenceChart" in script
     assert "splitXyzFrames" in script
