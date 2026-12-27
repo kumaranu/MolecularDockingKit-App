@@ -334,7 +334,7 @@ def mep_analysis_csv(analysis: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def execute_mep(run: dict) -> dict:
+def _execute_mep(run: dict) -> dict:
     try:
         from ase_ts_mep_workflows import NEBConfig, read_endpoint, run_neb
         from ase.calculators.emt import EMT
