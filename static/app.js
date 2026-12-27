@@ -1635,6 +1635,7 @@ async function loadMdTrajectory(runId) {
 
 async function runMEP() {
   try {
+    byId("mep-status").textContent = "Validating NEB / CI-NEB inputs…";
     if (!currentProjectId) throw new Error("Select a project first.");
     const reactant = byId("mep-reactant").value;
     const product = byId("mep-product").value;

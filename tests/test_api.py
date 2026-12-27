@@ -655,6 +655,7 @@ def test_mep_viewer_controls_and_graphs_are_present():
     assert "drawMepEnergyChart" in script
     assert "drawMepConvergenceChart" in script
     assert "splitXyzFrames" in script
+    assert "Validating NEB / CI-NEB inputs…" in script
     assert "/api/mep/runs/${runId}/frame/${frameIndex}/xyz" in script
     assert "mepFrameCache[frameIndex]" in script
     assert "mepViewer.addLine(" in script
