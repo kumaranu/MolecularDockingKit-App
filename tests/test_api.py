@@ -678,6 +678,13 @@ def test_mep_viewer_controls_and_graphs_are_present():
     assert "mepViewer.addLine(" in script
     assert "let xyz = mepFrameCache[frameIndex]" in script
     assert "showMepRun(selectedMepRunId)" in script
+
+
+def test_fep_state_is_declared_before_availability_initialization():
+    script = client.get("/static/app.js").text
+    assert "let fepEnabled = false;" in script
+    assert "let fepTasks = [];" in script
+    assert "let selectedFepPlanId = null;" in script
     assert "Fmax must be greater than zero" in script
 
 
