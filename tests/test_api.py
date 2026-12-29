@@ -689,6 +689,34 @@ def test_workflow_executor_adapters(monkeypatch):
     assert ASECalculatorExecutor().execute({"id": "calc-1"})["workflow"] == "calculator"
 
 
+def test_docking_repository_and_executor_adapters(monkeypatch, tmp_path):
+    from app import worker
+    from app.adapters.sqlite_docking_repository import SQLiteDockingRepository
+    from app.adapters.docking_executor import RDockDockingExecutor
+    from app.use_cases.docking import submit_docking, submit_docking_batch, list_docking_jobs, get_docking_job
+
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    repository = SQLiteDockingRepository()
+    job_id = submit_docking(repository, "ethanol", "CCO")
+    assert get_docking_job(repository, job_id)["status"] == "queued"
+    assert list_docking_jobs(repository, "default")[0]["id"] == job_id
+    batch_id, batch_ids = submit_docking_batch(
+        repository,
+        "default",
+        [{"name": "methanol", "smiles": "CO"}, {"name": "propane", "smiles": "CCC"}],
+    )
+    assert batch_id
+    assert len(batch_ids) == 2
+    claimed = repository.claim()
+    assert claimed["id"] in {job_id, *batch_ids}
+    repository.finish(claimed["id"], result={"score": -10.0})
+    assert get_docking_job(repository, claimed["id"])["status"] == "completed"
+
+    monkeypatch.setattr(worker, "execute", lambda job: {"workflow": "docking", "run": job["id"]})
+    assert RDockDockingExecutor().execute({"id": "dock-1"})["workflow"] == "docking"
+
+
 def test_md_repository_and_executor_adapters(monkeypatch, tmp_path):
     from app import worker
     from app.adapters.sqlite_md_repository import SQLiteMDRepository

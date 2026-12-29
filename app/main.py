@@ -35,6 +35,9 @@ from app.adapters.sqlite_md_repository import SQLiteMDRepository
 from app.use_cases import mep as mep_use_cases
 from app.use_cases import calculator as calculator_use_cases
 from app.use_cases import md as md_use_cases
+from app.adapters.filesystem_docking_artifacts import FilesystemDockingArtifactStore
+from app.adapters.sqlite_docking_repository import SQLiteDockingRepository
+from app.use_cases import docking as docking_use_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PUBLIC_TARGET_BYTES = 100_000_000
@@ -45,6 +48,8 @@ calculator_repository = SQLiteCalculatorRepository()
 calculator_artifacts = FilesystemCalculatorArtifactStore()
 md_repository = SQLiteMDRepository()
 md_artifacts = FilesystemMDArtifactStore()
+docking_repository = SQLiteDockingRepository()
+docking_artifacts = FilesystemDockingArtifactStore()
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 if auth.account_mode():
     auth.configure_account(app)
@@ -998,7 +1003,7 @@ def project_jobs(project_id: str) -> list[dict]:
     require_local_jobs()
     if jobs.get_project(project_id) is None:
         raise HTTPException(404, "Project not found.")
-    return jobs.list_jobs(project_id)
+    return docking_use_cases.list_docking_jobs(docking_repository, project_id)
 
 
 def validate_docking_compound(compound: Compound) -> dict:
@@ -1015,7 +1020,9 @@ def submit_docking_batch(project_id: str, request: DockingBatch) -> dict:
     require_local_jobs()
     compounds = [validate_docking_compound(compound) for compound in request.compounds]
     try:
-        batch_id, job_ids = jobs.create_jobs(project_id, compounds)
+        batch_id, job_ids = docking_use_cases.submit_docking_batch(
+            docking_repository, project_id, compounds
+        )
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except jobs.DailyJobLimitExceeded as exc:
@@ -1030,7 +1037,9 @@ def submit_docking(request: DockingRequest) -> dict:
     require_local_jobs()
     compound = validate_docking_compound(request.compound)
     try:
-        job_id = jobs.create_job(compound["name"], compound["smiles"])
+        job_id = docking_use_cases.submit_docking(
+            docking_repository, compound["name"], compound["smiles"]
+        )
     except jobs.DailyJobLimitExceeded as exc:
         raise HTTPException(429, str(exc)) from exc
     except jobs.StorageLimitExceeded as exc:
@@ -1041,7 +1050,7 @@ def submit_docking(request: DockingRequest) -> dict:
 @app.get("/api/docking/jobs/{job_id}")
 def docking_job(job_id: str) -> dict:
     require_local_jobs()
-    job = jobs.get_job(job_id)
+    job = docking_use_cases.get_docking_job(docking_repository, job_id)
     if job is None:
         raise HTTPException(404, "Job not found.")
     return job
@@ -1050,7 +1059,7 @@ def docking_job(job_id: str) -> dict:
 @app.get("/api/docking/jobs/{job_id}/receptor")
 def docking_job_receptor(job_id: str) -> FileResponse:
     require_local_jobs()
-    job = jobs.get_job(job_id)
+    job = docking_use_cases.get_docking_job(docking_repository, job_id)
     if job is None:
         raise HTTPException(404, "Job not found.")
     if job["target_id"] == targets.DEFAULT_TARGET:
