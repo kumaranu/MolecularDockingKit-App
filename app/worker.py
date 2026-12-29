@@ -34,15 +34,19 @@ from app.adapters.sqlite_md_repository import SQLiteMDRepository
 from app.adapters.md_executor import ASEMDExecutor
 from app.adapters.sqlite_docking_repository import SQLiteDockingRepository
 from app.adapters.docking_executor import RDockDockingExecutor
+from app.adapters.sqlite_fep_repository import SQLiteFEPRepository
+from app.adapters.fep_executor import OpenFEFEPExecutor
 
 mep_repository = SQLiteMEPRepository()
 calculator_repository = SQLiteCalculatorRepository()
 md_repository = SQLiteMDRepository()
 docking_repository = SQLiteDockingRepository()
+fep_repository = SQLiteFEPRepository()
 mep_executor = ASEMEPExecutor()
 calculator_executor = ASECalculatorExecutor()
 md_executor = ASEMDExecutor()
 docking_executor = RDockDockingExecutor()
+fep_executor = OpenFEFEPExecutor()
 
 REFERENCE = jobs.ROOT / "static" / "3sxr.pdb"
 logger = logging.getLogger(__name__)
@@ -1120,7 +1124,7 @@ def main() -> None:
                 payload = json.load(sys.stdin)
                 with jobs.account_workspace(payload["workspace"]):
                     if "fep_task" in payload:
-                        result = fep.execute(payload["fep_task"])
+                        result = fep_executor.execute(payload["fep_task"])
                     elif "calculator_run" in payload:
                         result = calculator_executor.execute(payload["calculator_run"])
                     elif "mep_run" in payload:
@@ -1190,7 +1194,7 @@ def main() -> None:
                         docking_repository.fail_interrupted()
                         md_repository.fail_interrupted()
                         mep_repository.fail_interrupted()
-                        jobs.fail_interrupted_fep_tasks()
+                        fep_repository.fail_interrupted()
                         calculator_repository.fail_interrupted()
                     initialized.add(workspace)
             if not ready:
@@ -1300,7 +1304,7 @@ def main() -> None:
                             calculator_repository.finish(calculator_run["id"], result=result)
                             print(f"Calculator {calculator_run['id']} completed.", flush=True)
                         break
-                    fep_task = jobs.claim_fep_task() if os.environ.get("MDK_ENABLE_FEP") == "1" else None
+                    fep_task = fep_repository.claim() if os.environ.get("MDK_ENABLE_FEP") == "1" else None
                     if fep_task:
                         cursor = (index + 1) % len(workspaces)
                         print(f"Running FEP task {fep_task['id']}.", flush=True)
@@ -1309,14 +1313,14 @@ def main() -> None:
                             result = execute_fep_with_timeout(fep_task, workspaces[index], job_timeout)
                         except subprocess.TimeoutExpired:
                             logger.exception("FEP task %s timed out", fep_task["id"])
-                            jobs.finish_fep_task(
+                            fep_repository.finish(
                                 fep_task["id"], error=f"FEP task exceeded its {job_timeout}-second time limit."
                             )
                         except Exception as exc:
                             logger.exception("FEP task %s failed", fep_task["id"])
-                            jobs.finish_fep_task(fep_task["id"], error=str(exc) or type(exc).__name__)
+                            fep_repository.finish(fep_task["id"], error=str(exc) or type(exc).__name__)
                         else:
-                            jobs.finish_fep_task(fep_task["id"], result=result)
+                            fep_repository.finish(fep_task["id"], result=result)
                             print(f"FEP task {fep_task['id']} completed.", flush=True)
                         break
             if args.once:
