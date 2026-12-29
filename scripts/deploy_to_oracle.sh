@@ -88,6 +88,7 @@ rsync -a --delete \
 cd "$APP_DIR"
 .venv/bin/python -m pip install --disable-pip-version-check -e .
  .venv/bin/python -m pip install --disable-pip-version-check -e '.[mep]'
+ .venv/bin/python -m pip install --disable-pip-version-check -e '.[calculators]'
 mkdir -p "$APP_DIR/models"
 test -f "$APP_DIR/models/MACE_model_cpu_double.model" || {
   echo "Referenced MACE model is missing: $APP_DIR/models/MACE_model_cpu_double.model" >&2
@@ -98,6 +99,7 @@ if [[ -x "$APP_DIR/../mdk-admet-stage-20261222-4442a1ba/.venv/bin/python" ]]; th
     'ase-md-workflows @ git+https://github.com/kumaranu/ase-md-workflows.git@749a2b4d1399266afef30ea222f8839593ea18b4'
 fi
 if [[ -x "$APP_DIR/.rdock-env/bin/python" ]]; then
+  "$APP_DIR/.rdock-env/bin/python" -m pip install --disable-pip-version-check -e '.[calculators]'
   "$APP_DIR/.rdock-env/bin/python" -m pip install --disable-pip-version-check \
     'ase-md-workflows @ git+https://github.com/kumaranu/ase-md-workflows.git@749a2b4d1399266afef30ea222f8839593ea18b4'
   "$APP_DIR/.rdock-env/bin/python" -m pip install --disable-pip-version-check \

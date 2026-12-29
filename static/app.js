@@ -28,6 +28,9 @@ let mepFrameCache = [];
 let mepSelectedRunStatus = null;
 let mepEnergyCsv = "";
 let mepSelectedResult = null;
+let calculatorEnabled = false;
+let calculatorRuns = [];
+let selectedCalculatorRunId = null;
 let fepEnabled = false;
 let fepTasks = [];
 let selectedFepPlanId = null;
@@ -337,7 +340,7 @@ function setProjectBusy(busy) {
     byId(id).disabled = busy || !workspaceEnabled;
   }
   byId("custom-chain").disabled = busy || !workspaceEnabled || byId("custom-preparation").value === "prepared";
-  for (const id of ["save-compounds", "dock", "run-md"]) {
+  for (const id of ["save-compounds", "dock", "run-md", "run-calculator"]) {
     byId(id).disabled = busy || !workspaceEnabled || !currentProjectId;
   }
   byId("fep-plan").disabled = busy || !fepEnabled || !workspaceEnabled || !currentProjectId;
@@ -387,6 +390,7 @@ async function loadProject(projectId, jobId = null) {
     await refreshHistory();
     await refreshMdRuns();
     await refreshMepRuns();
+    await refreshCalculatorRuns();
     selectedFepPlanId = null;
     byId("fep-reviewed").checked = false;
     await refreshFepTasks();
@@ -772,6 +776,112 @@ async function submitFepStage(stage) {
     await refreshDailyQuota();
   } catch (error) {
     byId("fep-status").textContent = `Could not queue FEP task: ${error.message}`;
+  }
+}
+
+async function refreshCalculatorRuns() {
+  if (!currentProjectId) return;
+  try {
+    calculatorRuns = await requestJson(`/api/projects/${currentProjectId}/calculator/runs`);
+    const body = byId("calculator-history");
+    body.replaceChildren();
+    for (const run of calculatorRuns) {
+      const row = document.createElement("tr");
+      cell(row, run.name);
+      cell(row, run.config?.engine || "—");
+      cell(row, run.status);
+      cell(row, run.result?.energy_ev ?? "—");
+      cell(row, run.created_at);
+      const action = document.createElement("button");
+      action.className = "text-button";
+      action.type = "button";
+      action.textContent = "View";
+      action.addEventListener("click", () => showCalculatorRun(run.id));
+      const actionCell = document.createElement("td");
+      actionCell.appendChild(action);
+      row.appendChild(actionCell);
+      body.appendChild(row);
+    }
+    byId("calculator-history-status").textContent = calculatorRuns.length
+      ? `${calculatorRuns.length} calculator run(s).`
+      : "No calculator runs in this project yet.";
+  } catch (error) {
+    byId("calculator-history-status").textContent = `Could not load calculator runs: ${error.message}`;
+  }
+}
+
+async function showCalculatorRun(runId) {
+  selectedCalculatorRunId = runId;
+  try {
+    const run = await requestJson(`/api/calculator/runs/${runId}`);
+    byId("calculator-result").hidden = run.status !== "completed";
+    if (run.status !== "completed") {
+      byId("calculator-status").textContent =
+        run.status === "failed" ? `Calculator run failed: ${run.error}` : `Calculator status: ${run.status}`;
+      return;
+    }
+    byId("calculator-status").textContent = "Calculator run completed.";
+    byId("calculator-summary").textContent =
+      `${run.name} · ${run.result.engine} · ${run.result.energy_ev.toFixed(6)} eV`;
+    byId("calculator-details").textContent = JSON.stringify(run.result, null, 2);
+    byId("download-calculator-result").href = `/api/calculator/runs/${runId}/result`;
+    const limitations = byId("calculator-limitations");
+    limitations.replaceChildren();
+    for (const limitation of run.result.limitations || []) {
+      const item = document.createElement("li");
+      item.textContent = limitation;
+      limitations.appendChild(item);
+    }
+  } catch (error) {
+    byId("calculator-status").textContent = error.message;
+  }
+}
+
+async function runCalculator() {
+  try {
+    if (!currentProjectId) throw new Error("Select a project first.");
+    let options = {};
+    try {
+      options = JSON.parse(byId("calculator-options").value || "{}");
+      if (Array.isArray(options) || typeof options !== "object") throw new Error("Options must be a JSON object.");
+    } catch (error) {
+      throw new Error(`Advanced options JSON is invalid: ${error.message}`);
+    }
+    let model_b64 = null;
+    let model_filename = null;
+    const model = byId("calculator-model").files[0];
+    if (model) {
+      const bytes = new Uint8Array(await model.arrayBuffer());
+      let binary = "";
+      for (let index = 0; index < bytes.length; index += 8192) {
+        binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
+      }
+      model_b64 = btoa(binary);
+      model_filename = model.name;
+    }
+    const result = await requestJson(`/api/projects/${currentProjectId}/calculator/runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: byId("calculator-name").value,
+        geometry_xyz: byId("calculator-geometry").value,
+        engine: byId("calculator-engine").value,
+        executable: byId("calculator-executable").value,
+        method: byId("calculator-method").value,
+        basis: byId("calculator-basis").value,
+        charge: Number(byId("calculator-charge").value),
+        multiplicity: Number(byId("calculator-multiplicity").value),
+        nprocs: Number(byId("calculator-nprocs").value),
+        model_b64,
+        model_filename,
+        options,
+      }),
+    });
+    byId("calculator-status").textContent = `Queued calculator run ${result.id}.`;
+    await refreshCalculatorRuns();
+    await refreshDailyQuota();
+  } catch (error) {
+    byId("calculator-status").textContent = `Calculator unavailable: ${error.message}`;
   }
 }
 
@@ -2078,6 +2188,7 @@ async function initialize() {
           refreshHistory();
           refreshMdRuns();
           refreshMepRuns();
+          refreshCalculatorRuns();
           refreshFepTasks();
         }
       }, 3000);
@@ -2117,6 +2228,27 @@ async function initialize() {
     byId("mep-availability").textContent = error.message;
   }
   try {
+    const calculatorAvailability = await requestJson("/api/calculators");
+    const engineSelect = byId("calculator-engine");
+    engineSelect.replaceChildren();
+    for (const engine of calculatorAvailability.engines) {
+      const option = document.createElement("option");
+      option.value = engine.id;
+      option.textContent = engine.name;
+      engineSelect.appendChild(option);
+    }
+    calculatorEnabled = calculatorAvailability.enabled;
+    byId("calculator-availability").textContent = calculatorEnabled
+      ? "Single-point calculators enabled · external engines remain separate"
+      : calculatorAvailability.available
+        ? "Calculator disabled · enable local jobs"
+        : "Disabled · install the ase-calculator-workflows package";
+    byId("run-calculator").disabled = !calculatorEnabled;
+    byId("refresh-calculator").disabled = !calculatorEnabled;
+  } catch (error) {
+    byId("calculator-availability").textContent = error.message;
+  }
+  try {
     const availability = await requestJson("/api/fep");
     fepEnabled = availability.enabled;
     byId("fep-availability").textContent = fepEnabled
@@ -2146,6 +2278,15 @@ byId("fep-run-leg").addEventListener("click", () => submitFepStage("legs"));
 byId("fep-gather").addEventListener("click", () => submitFepStage("gather"));
 byId("run-mep").addEventListener("click", runMEP);
 byId("refresh-mep").addEventListener("click", refreshMepRuns);
+byId("run-calculator").addEventListener("click", runCalculator);
+byId("refresh-calculator").addEventListener("click", refreshCalculatorRuns);
+byId("calculator-engine").addEventListener("change", (event) => {
+  const modelEngines = new Set([
+    "mace_off", "mace_mp", "uma", "matgl", "mattersim", "orb", "nequip",
+    "deepmd", "aimnet2", "aceff", "mlip", "lightaimd",
+  ]);
+  byId("calculator-model-label").hidden = !modelEngines.has(event.target.value);
+});
 byId("mep-calculator").addEventListener("change", (event) => {
   byId("mep-model-label").hidden = event.target.value !== "mace";
 });

@@ -655,9 +655,61 @@ def test_batch_validation_is_atomic(monkeypatch, tmp_path):
     assert client.post("/api/projects/missing/docking/jobs", json={"compounds": [good]}).status_code == 404
 
 
+def test_external_calculator_catalog_and_submission(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    availability = client.get("/api/calculators")
+    assert availability.status_code == 200
+    assert availability.json()["available"] is True
+    assert len(availability.json()["engines"]) >= 40
+    project = client.get("/api/projects").json()[0]
+    submitted = client.post(
+        f"/api/projects/{project['id']}/calculator/runs",
+        json={
+            "name": "water pbe",
+            "geometry_xyz": "3\nWater\nO 0 0 0\nH 0 0.757 0.586\nH 0 -0.757 0.586\n",
+            "engine": "orca",
+            "executable": "/bin/true",
+            "method": "PBE",
+            "basis": "def2-SVP",
+            "charge": 0,
+            "multiplicity": 1,
+            "nprocs": 1,
+            "options": {},
+        },
+    )
+    assert submitted.status_code == 202
+    run_id = submitted.json()["id"]
+    runs = client.get(f"/api/projects/{project['id']}/calculator/runs").json()
+    assert len(runs) == 1
+    assert runs[0]["id"] == run_id
+    jobs.finish_calculator_run(
+        run_id,
+        result={
+            "name": "water pbe",
+            "workflow": "ASE single-point calculator",
+            "engine": "orca",
+            "energy_ev": -75.0,
+            "limitations": ["Single-point energy only."],
+        },
+    )
+    run = client.get(f"/api/calculator/runs/{run_id}")
+    assert run.status_code == 200
+    assert run.json()["result"]["energy_ev"] == -75.0
+    result = client.get(f"/api/calculator/runs/{run_id}/result")
+    assert result.status_code == 200
+    assert "ASE single-point calculator" in result.text
+
+
 def test_mep_viewer_controls_and_graphs_are_present():
     html = client.get("/static/index.html").text
     script = client.get("/static/app.js").text
+    assert 'id="calculator-engine"' in html
+    assert 'id="calculator-geometry"' in html
+    assert 'id="run-calculator"' in html
+    assert "ASE single-point calculators" in html
+    assert "refreshCalculatorRuns" in script
+    assert "runCalculator" in script
     assert 'id="mep-reactant"' in html
     assert 'id="mep-product"' in html
     assert "short H-H bond" in html
