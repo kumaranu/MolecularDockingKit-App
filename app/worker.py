@@ -26,6 +26,9 @@ from rdkit.Chem import AllChem, rdMolAlign
 from ase.calculators.calculator import Calculator
 
 from app import fep, jobs, targets
+from app.adapters.sqlite_mep_repository import SQLiteMEPRepository
+
+mep_repository = SQLiteMEPRepository()
 
 REFERENCE = jobs.ROOT / "static" / "3sxr.pdb"
 logger = logging.getLogger(__name__)
@@ -1172,7 +1175,7 @@ def main() -> None:
                     with jobs.account_workspace(workspace):
                         jobs.fail_interrupted_jobs()
                         jobs.fail_interrupted_md_runs()
-                        jobs.fail_interrupted_mep_runs()
+                        mep_repository.fail_interrupted()
                         jobs.fail_interrupted_fep_tasks()
                         jobs.fail_interrupted_calculator_runs()
                     initialized.add(workspace)
@@ -1205,7 +1208,7 @@ def main() -> None:
                             jobs.finish_job(job["id"], result=result)
                             print(f"Job {job['id']} completed.", flush=True)
                         break
-                    mep_run = jobs.claim_mep_run()
+                    mep_run = mep_repository.claim()
                     if mep_run:
                         cursor = (index + 1) % len(workspaces)
                         print(f"Running MEP {mep_run['id']}.", flush=True)
@@ -1216,7 +1219,7 @@ def main() -> None:
                             )
                         except subprocess.TimeoutExpired:
                             logger.exception("MEP job %s timed out", mep_run["id"])
-                            jobs.finish_mep_run(
+                            mep_repository.finish(
                                 mep_run["id"],
                                 error=f"MEP job exceeded its {job_timeout}-second time limit.",
                                 result={
@@ -1228,7 +1231,7 @@ def main() -> None:
                             )
                         except Exception as exc:
                             logger.exception("MEP job %s failed", mep_run["id"])
-                            jobs.finish_mep_run(
+                            mep_repository.finish(
                                 mep_run["id"],
                                 error=str(exc) or type(exc).__name__,
                                 result={
@@ -1239,7 +1242,7 @@ def main() -> None:
                                 },
                             )
                         else:
-                            jobs.finish_mep_run(mep_run["id"], result=result)
+                            mep_repository.finish(mep_run["id"], result=result)
                             print(f"MEP {mep_run['id']} completed.", flush=True)
                         break
                     md_run = jobs.claim_md_run()
