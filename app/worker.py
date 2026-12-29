@@ -27,8 +27,10 @@ from ase.calculators.calculator import Calculator
 
 from app import fep, jobs, targets
 from app.adapters.sqlite_mep_repository import SQLiteMEPRepository
+from app.adapters.sqlite_calculator_repository import SQLiteCalculatorRepository
 
 mep_repository = SQLiteMEPRepository()
+calculator_repository = SQLiteCalculatorRepository()
 
 REFERENCE = jobs.ROOT / "static" / "3sxr.pdb"
 logger = logging.getLogger(__name__)
@@ -1177,7 +1179,7 @@ def main() -> None:
                         jobs.fail_interrupted_md_runs()
                         mep_repository.fail_interrupted()
                         jobs.fail_interrupted_fep_tasks()
-                        jobs.fail_interrupted_calculator_runs()
+                        calculator_repository.fail_interrupted()
                     initialized.add(workspace)
             if not ready:
                 print("Local docking worker ready.", flush=True)
@@ -1270,7 +1272,7 @@ def main() -> None:
                             jobs.finish_md_run(md_run["id"], result=result)
                             print(f"MD {md_run['id']} completed.", flush=True)
                         break
-                    calculator_run = jobs.claim_calculator_run()
+                    calculator_run = calculator_repository.claim()
                     if calculator_run:
                         cursor = (index + 1) % len(workspaces)
                         print(f"Running calculator {calculator_run['id']}.", flush=True)
@@ -1278,12 +1280,12 @@ def main() -> None:
                             result = execute_calculator(calculator_run)
                         except Exception as exc:
                             logger.exception("Calculator job %s failed", calculator_run["id"])
-                            jobs.finish_calculator_run(
+                            calculator_repository.finish(
                                 calculator_run["id"],
                                 error=str(exc) or type(exc).__name__,
                             )
                         else:
-                            jobs.finish_calculator_run(calculator_run["id"], result=result)
+                            calculator_repository.finish(calculator_run["id"], result=result)
                             print(f"Calculator {calculator_run['id']} completed.", flush=True)
                         break
                     fep_task = jobs.claim_fep_task() if os.environ.get("MDK_ENABLE_FEP") == "1" else None
