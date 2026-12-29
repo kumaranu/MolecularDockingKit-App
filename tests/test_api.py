@@ -655,6 +655,29 @@ def test_batch_validation_is_atomic(monkeypatch, tmp_path):
     assert client.post("/api/projects/missing/docking/jobs", json={"compounds": [good]}).status_code == 404
 
 
+def test_sqlite_mep_repository_and_use_cases(monkeypatch, tmp_path):
+    from app.adapters.sqlite_mep_repository import SQLiteMEPRepository
+    from app.use_cases.mep import submit_mep, list_mep_runs, get_mep_run
+
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    repository = SQLiteMEPRepository()
+    run_id = submit_mep(
+        repository,
+        "default",
+        "repository MEP",
+        "2\nReactant\nH -0.375 0 0\nH 0.375 0 0\n",
+        "2\nProduct\nH -0.75 0 0\nH 0.75 0 0\n",
+        {"calculator": "emt", "images": 5},
+    )
+    assert get_mep_run(repository, run_id)["status"] == "queued"
+    assert list_mep_runs(repository, "default")[0]["id"] == run_id
+    claimed = repository.claim()
+    assert claimed["id"] == run_id
+    repository.finish(run_id, result={"path_frames": 5, "converged": True})
+    assert get_mep_run(repository, run_id)["status"] == "completed"
+
+
 def test_external_calculator_catalog_and_submission(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))

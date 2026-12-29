@@ -26,10 +26,15 @@ from rdkit.Chem import AllChem, DataStructs, Draw
 from MolecularDockingKit.drug_properties import calculate_drug_properties
 from qsar_models.descriptors import DescriptorCalculator
 from app import admet, auth, benchmark_cases, calculator_catalog, fep, jobs, targets
+from app.adapters.filesystem_mep_artifacts import FilesystemMEPArtifactStore
+from app.adapters.sqlite_mep_repository import SQLiteMEPRepository
+from app.use_cases import mep as mep_use_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PUBLIC_TARGET_BYTES = 100_000_000
 app = FastAPI(title="Molecular Investigation Demo", version="0.1.0")
+mep_repository = SQLiteMEPRepository()
+mep_artifacts = FilesystemMEPArtifactStore()
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 if auth.account_mode():
     auth.configure_account(app)
@@ -473,7 +478,6 @@ def submit_calculator_run(project_id: str, request: CalculatorRunRequest) -> dic
         "nprocs": request.nprocs,
         "model_b64": model_b64,
         "model_filename": Path(request.model_filename).name if request.model_filename else None,
-        "model_filename": Path(request.model_filename).name if request.model_filename else None,
         "options": request.options,
     }
     try:
@@ -549,7 +553,8 @@ def submit_mep_run(project_id: str, request: MEPRunRequest) -> dict:
         "calculator_options": request.calculator_options,
     }
     try:
-        run_id = jobs.create_mep_run(
+        run_id = mep_use_cases.submit_mep(
+            mep_repository,
             project_id,
             request.name,
             request.reactant_xyz,
@@ -566,13 +571,13 @@ def submit_mep_run(project_id: str, request: MEPRunRequest) -> dict:
 @app.get("/api/projects/{project_id}/mep/runs")
 def mep_runs(project_id: str) -> list[dict]:
     require_local_jobs()
-    return jobs.list_mep_runs(project_id)
+    return mep_use_cases.list_mep_runs(mep_repository, project_id)
 
 
 @app.get("/api/mep/runs/{run_id}")
 def mep_run(run_id: str) -> dict:
     require_local_jobs()
-    run = jobs.get_mep_run(run_id)
+    run = mep_use_cases.get_mep_run(mep_repository, run_id)
     if run is None:
         raise HTTPException(404, "MEP run not found.")
     return run
@@ -713,7 +718,7 @@ def md_frame_sdf(run_id: str, frame_index: int) -> Response:
 @app.get("/api/mep/runs/{run_id}/path")
 def mep_path(run_id: str) -> Response:
     require_local_jobs()
-    run = jobs.get_mep_run_full(run_id)
+    run = mep_use_cases.get_full_mep_run(mep_repository, run_id)
     if run is None or run["status"] != "completed":
         raise HTTPException(404, "Completed MEP path not found.")
     path_xyz = run["result"].get("path_xyz") if run["result"] else None
@@ -729,7 +734,7 @@ def mep_path(run_id: str) -> Response:
 @app.get("/api/mep/runs/{run_id}/energies")
 def mep_energies(run_id: str) -> Response:
     require_local_jobs()
-    run = jobs.get_mep_run_full(run_id)
+    run = mep_use_cases.get_full_mep_run(mep_repository, run_id)
     if run is None or run["status"] != "completed":
         raise HTTPException(404, "Completed MEP result not found.")
     energies = run["result"].get("energies_csv") if run["result"] else None
@@ -745,7 +750,7 @@ def mep_energies(run_id: str) -> Response:
 @app.get("/api/mep/runs/{run_id}/analysis")
 def mep_analysis(run_id: str) -> Response:
     require_local_jobs()
-    run = jobs.get_mep_run_full(run_id)
+    run = mep_use_cases.get_full_mep_run(mep_repository, run_id)
     if run is None or run["status"] != "completed":
         raise HTTPException(404, "Completed MEP result not found.")
     analysis = run["result"].get("analysis_csv") if run["result"] else None
@@ -761,7 +766,7 @@ def mep_analysis(run_id: str) -> Response:
 @app.get("/api/mep/runs/{run_id}/metadata")
 def mep_metadata(run_id: str) -> Response:
     require_local_jobs()
-    run = jobs.get_mep_run_full(run_id)
+    run = mep_use_cases.get_full_mep_run(mep_repository, run_id)
     if run is None or run["status"] != "completed":
         raise HTTPException(404, "Completed MEP metadata not found.")
     metadata = run["result"].get("metadata") if run["result"] else None
@@ -777,7 +782,7 @@ def mep_metadata(run_id: str) -> Response:
 @app.get("/api/mep/runs/{run_id}/error-log")
 def mep_error_log(run_id: str) -> Response:
     require_local_jobs()
-    run = jobs.get_mep_run_full(run_id)
+    run = mep_use_cases.get_full_mep_run(mep_repository, run_id)
     if run is None:
         raise HTTPException(404, "MEP run not found.")
     sections = [f"MEP run: {run_id}", f"Status: {run['status']}"]
@@ -786,7 +791,7 @@ def mep_error_log(run_id: str) -> Response:
     result = run.get("result") if run["result"] else None
     if result and result.get("error_log"):
         sections.append(f"\nWorker traceback:\n{result['error_log']}")
-    workdir = jobs.data_dir() / "mep-runs" / run_id
+    workdir = mep_artifacts.run_directory(run_id)
     if workdir.is_dir():
         sections.append(f"\nStored run directory:\n{workdir}")
         for name in ("error.log", "neb.log", "climb.log", "metadata.json"):
@@ -806,7 +811,7 @@ def mep_error_log(run_id: str) -> Response:
 @app.get("/api/mep/runs/{run_id}/frame/{frame_index}/xyz")
 def mep_frame_xyz(run_id: str, frame_index: int) -> Response:
     require_local_jobs()
-    run = jobs.get_mep_run_full(run_id)
+    run = mep_use_cases.get_full_mep_run(mep_repository, run_id)
     if run is None or run["status"] != "completed":
         raise HTTPException(404, "Completed MEP path not found.")
     path_xyz = run["result"].get("path_xyz") if run["result"] else None
