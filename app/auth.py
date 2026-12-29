@@ -20,6 +20,8 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.background import BackgroundTask
 
 from app import account_export, jobs
+from app.adapters.keycloak_identity import KeycloakIdentity
+from app.adapters.sqlite_project_repository import SQLiteProjectRepository
 
 ROOT = Path(__file__).resolve().parent.parent
 ORIGIN = "http://127.0.0.1:18764"
@@ -133,8 +135,9 @@ def configure_account(app: FastAPI) -> None:
         ):
             request.session.clear()
             return JSONResponse({"detail": "A verified email address is required to sign in."}, status_code=403)
-        workspace = "owner" if claim_owner(user["sub"]) else hashlib.sha256(user["sub"].encode()).hexdigest()
-        jobs.account_workspace_dir(workspace).mkdir(mode=0o700, parents=True, exist_ok=True)
+        identity = KeycloakIdentity()
+        workspace = identity.workspace_for_subject(user["sub"])
+        identity.ensure_workspace(workspace)
         request.session.clear()
         request.session["user"] = {
             "name": user.get("name") or user.get("email") or "Account",
@@ -220,7 +223,7 @@ def configure_account(app: FastAPI) -> None:
     @app.get("/api/account/projects/{project_id}/compounds")
     def account_project_compounds(project_id: str, response: Response) -> dict:
         response.headers["Cache-Control"] = "no-store"
-        project = jobs.get_project(project_id)
+        project = SQLiteProjectRepository().get(project_id)
         if project is None or project["compounds"] is None:
             raise HTTPException(404, "Saved project compounds not found.")
         return {"compounds": project["compounds"]}
