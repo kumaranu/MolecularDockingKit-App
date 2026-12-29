@@ -738,6 +738,8 @@ def test_mep_viewer_controls_and_graphs_are_present():
     assert "short H-H bond" in html
     assert "stretched H-H bond" in html
     assert 'id="mep-model-label"' in html
+    assert 'id="mep-xtb-method-label"' in html
+    assert 'value="GFN2-xTB"' in html
     assert 'id="mep-climb"' in html
     assert 'id="mep-energy-chart"' in html
     assert 'id="mep-convergence-chart"' in html

@@ -381,6 +381,28 @@ def _execute_mep(run: dict) -> dict:
             "model_sha256": hashlib.sha256(model_path.read_bytes()).hexdigest(),
             "model_filename": model_path.name,
         })
+    elif calculator_name == "xtb":
+        xtb_site = os.environ.get("MDK_XTB_PYTHON_SITE")
+        if xtb_site:
+            site_packages = str(Path(xtb_site).resolve())
+            if site_packages not in sys.path:
+                sys.path.insert(0, site_packages)
+        try:
+            from xtb.ase.calculator import XTB
+        except ImportError as exc:
+            raise RuntimeError(
+                "xTB is unavailable. Install xtb-python and the xTB executable in the worker environment."
+            ) from exc
+        xtb_method = config_values.get("xtb_method", "GFN2-xTB")
+        if xtb_method not in {"GFN0-xTB", "GFN1-xTB", "GFN2-xTB", "GFN-FF"}:
+            raise RuntimeError("Unsupported xTB method.")
+        if not shutil.which("xtb"):
+            raise RuntimeError("The xTB executable was not found in the worker PATH.")
+        calculator = XTB(method=xtb_method)
+        calculator_metadata.update({
+            "xtb_method": xtb_method,
+            "xtb_executable": shutil.which("xtb"),
+        })
     else:
         calculator = EMT()
 

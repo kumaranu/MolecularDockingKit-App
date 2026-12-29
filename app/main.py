@@ -100,8 +100,9 @@ class MEPRunRequest(BaseModel):
     spring: float = Field(default=0.1, gt=0, le=10)
     interpolation: Literal["linear", "idpp"] = "linear"
     climb: bool = True
-    calculator: Literal["emt", "mace"] = "emt"
+    calculator: Literal["emt", "mace", "xtb"] = "emt"
     model_b64: str | None = None
+    xtb_method: Literal["GFN0-xTB", "GFN1-xTB", "GFN2-xTB", "GFN-FF"] = "GFN2-xTB"
 
 
 class CalculatorRunRequest(BaseModel):
@@ -233,6 +234,14 @@ def mep_availability() -> dict:
         mace_available = True
     except ImportError:
         mace_available = False
+    xtb_available = False
+    try:
+        import xtb  # noqa: F401
+        xtb_available = True
+    except ImportError:
+        xtb_site = os.environ.get("MDK_XTB_PYTHON_SITE")
+        if xtb_site:
+            xtb_available = Path(xtb_site).is_dir()
     default_model = Path(
         os.environ.get(
             "MDK_MACE_MODEL",
@@ -245,6 +254,7 @@ def mep_availability() -> dict:
         "available": available,
         "mace_available": mace_available,
         "default_mace_model_available": default_model_available,
+        "xtb_available": xtb_available,
         "limitations": [
             "Isolated-system NEB/CI-NEB only.",
             "Endpoints are not optimized or vibrationally verified by this workflow.",
@@ -511,6 +521,7 @@ def submit_mep_run(project_id: str, request: MEPRunRequest) -> dict:
         "climb": request.climb,
         "calculator": request.calculator,
         "model_b64": model_b64,
+        "xtb_method": request.xtb_method,
     }
     try:
         run_id = jobs.create_mep_run(
