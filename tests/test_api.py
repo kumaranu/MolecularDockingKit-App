@@ -655,6 +655,19 @@ def test_batch_validation_is_atomic(monkeypatch, tmp_path):
     assert client.post("/api/projects/missing/docking/jobs", json={"compounds": [good]}).status_code == 404
 
 
+def test_project_repository_and_identity_adapter(monkeypatch, tmp_path):
+    from app.adapters.sqlite_project_repository import SQLiteProjectRepository
+    from app.use_cases.projects import list_projects, create_project, get_project, save_project_compounds
+
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    repository = SQLiteProjectRepository()
+    project = create_project(repository, "Architecture test", "3sxr")
+    assert get_project(repository, project["id"])["name"] == "Architecture test"
+    assert save_project_compounds(repository, project["id"], [{"name": "ethanol", "smiles": "CCO"}])
+    assert project["id"] in {item["id"] for item in list_projects(repository)}
+
+
 def test_sqlite_mep_repository_and_use_cases(monkeypatch, tmp_path):
     from app.adapters.sqlite_mep_repository import SQLiteMEPRepository
     from app.use_cases.mep import submit_mep, list_mep_runs, get_mep_run

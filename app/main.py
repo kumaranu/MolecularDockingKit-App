@@ -41,6 +41,8 @@ from app.use_cases import docking as docking_use_cases
 from app.adapters.filesystem_fep_artifacts import FilesystemFEPArtifactStore
 from app.adapters.sqlite_fep_repository import SQLiteFEPRepository
 from app.use_cases import fep as fep_use_cases
+from app.adapters.sqlite_project_repository import SQLiteProjectRepository
+from app.use_cases import projects as project_use_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PUBLIC_TARGET_BYTES = 100_000_000
@@ -55,6 +57,7 @@ docking_repository = SQLiteDockingRepository()
 docking_artifacts = FilesystemDockingArtifactStore()
 fep_repository = SQLiteFEPRepository()
 fep_artifacts = FilesystemFEPArtifactStore()
+project_repository = SQLiteProjectRepository()
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 if auth.account_mode():
     auth.configure_account(app)
@@ -975,7 +978,7 @@ def target_example_compounds(target_id: str) -> dict:
 @app.get("/api/projects")
 def projects_list() -> list[dict]:
     require_local_jobs()
-    return jobs.list_projects()
+    return project_use_cases.list_projects(project_repository)
 
 
 @app.post("/api/projects", status_code=201)
@@ -987,7 +990,7 @@ def projects_create(request: ProjectRequest) -> dict:
     if targets.get_target(request.target_id) is None:
         raise HTTPException(422, "Select a known target.")
     try:
-        return jobs.create_project(name, request.target_id)
+        return project_use_cases.create_project(project_repository, name, request.target_id)
     except LookupError as exc:
         raise HTTPException(422, "Select a known target.") from exc
 
@@ -995,7 +998,7 @@ def projects_create(request: ProjectRequest) -> dict:
 @app.get("/api/projects/{project_id}")
 def project_get(project_id: str) -> dict:
     require_local_jobs()
-    project = jobs.get_project(project_id)
+    project = project_use_cases.get_project(project_repository, project_id)
     if project is None:
         raise HTTPException(404, "Project not found.")
     return project
@@ -1005,7 +1008,7 @@ def project_get(project_id: str) -> dict:
 def project_save_compounds(project_id: str, request: ProjectCompounds) -> dict:
     require_local_jobs()
     compounds = [compound.model_dump() for compound in request.compounds]
-    if not jobs.save_compounds(project_id, compounds):
+    if not project_use_cases.save_project_compounds(project_repository, project_id, compounds):
         raise HTTPException(404, "Project not found.")
     return {"saved": True}
 
@@ -1013,7 +1016,7 @@ def project_save_compounds(project_id: str, request: ProjectCompounds) -> dict:
 @app.get("/api/projects/{project_id}/jobs")
 def project_jobs(project_id: str) -> list[dict]:
     require_local_jobs()
-    if jobs.get_project(project_id) is None:
+    if project_use_cases.get_project(project_repository, project_id) is None:
         raise HTTPException(404, "Project not found.")
     return docking_use_cases.list_docking_jobs(docking_repository, project_id)
 
