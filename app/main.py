@@ -30,8 +30,11 @@ from app.adapters.filesystem_mep_artifacts import FilesystemMEPArtifactStore
 from app.adapters.sqlite_mep_repository import SQLiteMEPRepository
 from app.adapters.filesystem_calculator_artifacts import FilesystemCalculatorArtifactStore
 from app.adapters.sqlite_calculator_repository import SQLiteCalculatorRepository
+from app.adapters.filesystem_md_artifacts import FilesystemMDArtifactStore
+from app.adapters.sqlite_md_repository import SQLiteMDRepository
 from app.use_cases import mep as mep_use_cases
 from app.use_cases import calculator as calculator_use_cases
+from app.use_cases import md as md_use_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PUBLIC_TARGET_BYTES = 100_000_000
@@ -40,6 +43,8 @@ mep_repository = SQLiteMEPRepository()
 mep_artifacts = FilesystemMEPArtifactStore()
 calculator_repository = SQLiteCalculatorRepository()
 calculator_artifacts = FilesystemCalculatorArtifactStore()
+md_repository = SQLiteMDRepository()
+md_artifacts = FilesystemMDArtifactStore()
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 if auth.account_mode():
     auth.configure_account(app)
@@ -602,7 +607,13 @@ def submit_md_run(project_id: str, request: MDRunRequest) -> dict:
         "seed": request.seed,
     }
     try:
-        run_id = jobs.create_md_run(project_id, compound["name"], compound["smiles"], config)
+        run_id = md_use_cases.submit_md(
+            md_repository,
+            project_id,
+            compound["name"],
+            compound["smiles"],
+            config,
+        )
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except jobs.DailyJobLimitExceeded as exc:
@@ -613,13 +624,13 @@ def submit_md_run(project_id: str, request: MDRunRequest) -> dict:
 @app.get("/api/projects/{project_id}/md/runs")
 def md_runs(project_id: str) -> list[dict]:
     require_local_jobs()
-    return jobs.list_md_runs(project_id)
+    return md_use_cases.list_md_runs(md_repository, project_id)
 
 
 @app.get("/api/md/runs/{run_id}")
 def md_run(run_id: str) -> dict:
     require_local_jobs()
-    run = jobs.get_md_run(run_id)
+    run = md_use_cases.get_md_run(md_repository, run_id)
     if run is None:
         raise HTTPException(404, "MD run not found.")
     return run
@@ -628,7 +639,7 @@ def md_run(run_id: str) -> dict:
 @app.get("/api/md/runs/{run_id}/trajectory")
 def md_trajectory(run_id: str) -> Response:
     require_local_jobs()
-    run = jobs.get_md_run_full(run_id)
+    run = md_use_cases.get_full_md_run(md_repository, run_id)
     if run is None or run["status"] != "completed":
         raise HTTPException(404, "Completed MD trajectory not found.")
     trajectory = run["result"].get("trajectory_sdf") if run["result"] else None
@@ -644,7 +655,7 @@ def md_trajectory(run_id: str) -> Response:
 @app.get("/api/md/runs/{run_id}/final")
 def md_final(run_id: str) -> Response:
     require_local_jobs()
-    run = jobs.get_md_run_full(run_id)
+    run = md_use_cases.get_full_md_run(md_repository, run_id)
     if run is None or run["status"] != "completed":
         raise HTTPException(404, "Completed MD result not found.")
     final_sdf = run["result"].get("final_sdf") if run["result"] else None
@@ -660,7 +671,7 @@ def md_final(run_id: str) -> Response:
 @app.get("/api/md/runs/{run_id}/energies")
 def md_energies(run_id: str) -> Response:
     require_local_jobs()
-    run = jobs.get_md_run_full(run_id)
+    run = md_use_cases.get_full_md_run(md_repository, run_id)
     if run is None or run["status"] != "completed":
         raise HTTPException(404, "Completed MD result not found.")
     energies = run["result"].get("energies_csv") if run["result"] else None
@@ -676,7 +687,7 @@ def md_energies(run_id: str) -> Response:
 @app.get("/api/md/runs/{run_id}/frame/{frame_index}/svg")
 def md_frame_svg(run_id: str, frame_index: int) -> Response:
     require_local_jobs()
-    run = jobs.get_md_run_full(run_id)
+    run = md_use_cases.get_full_md_run(md_repository, run_id)
     if run is None or run["status"] != "completed":
         raise HTTPException(404, "Completed MD trajectory not found.")
     trajectory = run["result"].get("trajectory_sdf") if run["result"] else None
@@ -701,7 +712,7 @@ def md_frame_svg(run_id: str, frame_index: int) -> Response:
 @app.get("/api/md/runs/{run_id}/frame/{frame_index}/sdf")
 def md_frame_sdf(run_id: str, frame_index: int) -> Response:
     require_local_jobs()
-    run = jobs.get_md_run_full(run_id)
+    run = md_use_cases.get_full_md_run(md_repository, run_id)
     if run is None or run["status"] != "completed":
         raise HTTPException(404, "Completed MD trajectory not found.")
     trajectory = run["result"].get("trajectory_sdf") if run["result"] else None

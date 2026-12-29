@@ -30,11 +30,15 @@ from app.adapters.sqlite_mep_repository import SQLiteMEPRepository
 from app.adapters.sqlite_calculator_repository import SQLiteCalculatorRepository
 from app.adapters.mep_executor import ASEMEPExecutor
 from app.adapters.calculator_executor import ASECalculatorExecutor
+from app.adapters.sqlite_md_repository import SQLiteMDRepository
+from app.adapters.md_executor import ASEMDExecutor
 
 mep_repository = SQLiteMEPRepository()
 calculator_repository = SQLiteCalculatorRepository()
+md_repository = SQLiteMDRepository()
 mep_executor = ASEMEPExecutor()
 calculator_executor = ASECalculatorExecutor()
+md_executor = ASEMDExecutor()
 
 REFERENCE = jobs.ROOT / "static" / "3sxr.pdb"
 logger = logging.getLogger(__name__)
@@ -1118,7 +1122,7 @@ def main() -> None:
                     elif "mep_run" in payload:
                         result = mep_executor.execute(payload["mep_run"])
                     elif "md_run" in payload:
-                        result = execute_md(payload["md_run"])
+                        result = md_executor.execute(payload["md_run"])
                     else:
                         result = execute(payload["job"])
                 json.dump({"result": result}, result_file)
@@ -1180,7 +1184,7 @@ def main() -> None:
                 if workspace not in initialized:
                     with jobs.account_workspace(workspace):
                         jobs.fail_interrupted_jobs()
-                        jobs.fail_interrupted_md_runs()
+                        md_repository.fail_interrupted()
                         mep_repository.fail_interrupted()
                         jobs.fail_interrupted_fep_tasks()
                         calculator_repository.fail_interrupted()
@@ -1251,29 +1255,29 @@ def main() -> None:
                             mep_repository.finish(mep_run["id"], result=result)
                             print(f"MEP {mep_run['id']} completed.", flush=True)
                         break
-                    md_run = jobs.claim_md_run()
+                    md_run = md_repository.claim()
                     if md_run:
                         cursor = (index + 1) % len(workspaces)
                         print(f"Running MD {md_run['id']}.", flush=True)
                         try:
                             result = (
                                 execute_md_with_timeout(md_run, workspaces[index], job_timeout)
-                                if job_timeout is not None else execute_md(md_run)
+                                if job_timeout is not None else md_executor.execute(md_run)
                             )
                         except subprocess.TimeoutExpired:
                             logger.exception("MD job %s timed out", md_run["id"])
-                            jobs.finish_md_run(
+                            md_repository.finish(
                                 md_run["id"],
                                 error=f"MD job exceeded its {job_timeout}-second time limit.",
                             )
                         except Exception as exc:
                             logger.exception("MD job %s failed", md_run["id"])
-                            jobs.finish_md_run(
+                            md_repository.finish(
                                 md_run["id"],
                                 error=str(exc) or type(exc).__name__,
                             )
                         else:
-                            jobs.finish_md_run(md_run["id"], result=result)
+                            md_repository.finish(md_run["id"], result=result)
                             print(f"MD {md_run['id']} completed.", flush=True)
                         break
                     calculator_run = calculator_repository.claim()
