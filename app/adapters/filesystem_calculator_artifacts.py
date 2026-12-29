@@ -1,11 +1,14 @@
 from pathlib import Path
 
-from app import jobs
+from app.adapters.filesystem_artifact_store import FilesystemArtifactStore
 
 
 class FilesystemCalculatorArtifactStore:
+    def __init__(self) -> None:
+        self.store = FilesystemArtifactStore()
+
     def run_directory(self, run_id: str) -> Path:
-        return jobs.data_dir() / "calculator-runs" / run_id
+        return self.store.run_directory("calculator", run_id)
 
     def result_json(self, run_id: str) -> Path:
         return self.run_directory(run_id) / "output" / "metadata.json"

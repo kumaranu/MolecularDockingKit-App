@@ -655,6 +655,18 @@ def test_batch_validation_is_atomic(monkeypatch, tmp_path):
     assert client.post("/api/projects/missing/docking/jobs", json={"compounds": [good]}).status_code == 404
 
 
+def test_filesystem_artifact_store(monkeypatch, tmp_path):
+    from app.adapters.filesystem_artifact_store import FilesystemArtifactStore
+
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    store = FilesystemArtifactStore()
+    path = store.write_text("mep", "artifact-test", "neb-output/path.xyz", "2\nH\nH 0 0 0\n")
+    assert path.is_file()
+    assert store.read_text("mep", "artifact-test", "neb-output/path.xyz").startswith("2\n")
+    store.write_bytes("md", "artifact-test", "trajectory.sdf", b"")
+    assert store.read_bytes("md", "artifact-test", "trajectory.sdf") == b""
+
+
 def test_project_repository_and_identity_adapter(monkeypatch, tmp_path):
     from app.adapters.sqlite_project_repository import SQLiteProjectRepository
     from app.use_cases.projects import list_projects, create_project, get_project, save_project_compounds
