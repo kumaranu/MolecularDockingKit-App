@@ -689,6 +689,34 @@ def test_workflow_executor_adapters(monkeypatch):
     assert ASECalculatorExecutor().execute({"id": "calc-1"})["workflow"] == "calculator"
 
 
+def test_fep_repository_and_executor_adapters(monkeypatch, tmp_path):
+    from app import fep
+    from app.adapters.sqlite_fep_repository import SQLiteFEPRepository
+    from app.adapters.fep_executor import OpenFEFEPExecutor
+    from app.use_cases.fep import submit_fep, list_fep_tasks, get_fep_task
+
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_ENABLE_FEP", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    repository = SQLiteFEPRepository()
+    task_id = submit_fep(
+        repository,
+        "default",
+        "FEP plan",
+        "plan",
+        {"protein": "prepared", "ligands": "ligands", "repeats": 3},
+    )
+    assert get_fep_task(repository, task_id)["status"] == "queued"
+    assert list_fep_tasks(repository, "default")[0]["id"] == task_id
+    claimed = repository.claim()
+    assert claimed["id"] == task_id
+    repository.finish(task_id, result={"transformations": ["a.json"]})
+    assert get_fep_task(repository, task_id)["status"] == "completed"
+
+    monkeypatch.setattr(fep, "execute", lambda task: {"workflow": "fep", "task": task["id"]})
+    assert OpenFEFEPExecutor().execute({"id": "fep-1"})["workflow"] == "fep"
+
+
 def test_docking_repository_and_executor_adapters(monkeypatch, tmp_path):
     from app import worker
     from app.adapters.sqlite_docking_repository import SQLiteDockingRepository

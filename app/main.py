@@ -38,6 +38,9 @@ from app.use_cases import md as md_use_cases
 from app.adapters.filesystem_docking_artifacts import FilesystemDockingArtifactStore
 from app.adapters.sqlite_docking_repository import SQLiteDockingRepository
 from app.use_cases import docking as docking_use_cases
+from app.adapters.filesystem_fep_artifacts import FilesystemFEPArtifactStore
+from app.adapters.sqlite_fep_repository import SQLiteFEPRepository
+from app.use_cases import fep as fep_use_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PUBLIC_TARGET_BYTES = 100_000_000
@@ -50,6 +53,8 @@ md_repository = SQLiteMDRepository()
 md_artifacts = FilesystemMDArtifactStore()
 docking_repository = SQLiteDockingRepository()
 docking_artifacts = FilesystemDockingArtifactStore()
+fep_repository = SQLiteFEPRepository()
+fep_artifacts = FilesystemFEPArtifactStore()
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 if auth.account_mode():
     auth.configure_account(app)
@@ -356,7 +361,14 @@ def require_fep() -> None:
 
 def fep_queue(project_id: str, name: str, kind: str, payload: dict, **kwargs) -> dict:
     try:
-        task_id = jobs.create_fep_task(project_id, name, kind, payload, **kwargs)
+        task_id = fep_use_cases.submit_fep(
+            fep_repository,
+            project_id,
+            name,
+            kind,
+            payload,
+            **kwargs,
+        )
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
@@ -383,13 +395,13 @@ def submit_fep_plan(project_id: str, request: FEPPlanRequest) -> dict:
 @app.get("/api/projects/{project_id}/fep/tasks")
 def fep_tasks(project_id: str) -> list[dict]:
     require_local_jobs()
-    return jobs.list_fep_tasks(project_id)
+    return fep_use_cases.list_fep_tasks(fep_repository, project_id)
 
 
 @app.get("/api/fep/tasks/{task_id}")
 def fep_task(task_id: str) -> dict:
     require_local_jobs()
-    task = jobs.get_fep_task(task_id)
+    task = fep_use_cases.get_fep_task(fep_repository, task_id)
     if task is None:
         raise HTTPException(404, "FEP task not found.")
     return task
@@ -416,7 +428,7 @@ def submit_fep_gather(plan_id: str) -> dict:
 def delete_fep_task(task_id: str) -> Response:
     require_local_jobs()
     try:
-        deleted = jobs.delete_account_record("fep-tasks", task_id)
+        deleted = fep_repository.delete(task_id)
     except jobs.AccountDataConflict as exc:
         raise HTTPException(409, str(exc)) from exc
     if not deleted:
