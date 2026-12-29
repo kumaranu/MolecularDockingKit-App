@@ -25,7 +25,7 @@ from rdkit.Chem import AllChem, DataStructs, Draw
 
 from MolecularDockingKit.drug_properties import calculate_drug_properties
 from qsar_models.descriptors import DescriptorCalculator
-from app import admet, auth, benchmark_cases, fep, jobs, targets
+from app import admet, auth, benchmark_cases, calculator_catalog, fep, jobs, targets
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PUBLIC_TARGET_BYTES = 100_000_000
@@ -100,8 +100,49 @@ class MEPRunRequest(BaseModel):
     spring: float = Field(default=0.1, gt=0, le=10)
     interpolation: Literal["linear", "idpp"] = "linear"
     climb: bool = True
-    calculator: Literal["emt", "mace"] = "emt"
+    calculator: Literal[
+        "emt", "mace", "xtb", "gaussian", "orca", "nwchem", "psi4", "pyscf",
+        "cp2k", "vasp", "gpaw", "espresso", "dftb", "qchem", "lammps",
+        "turbomole", "gamess_us", "abinit", "aims", "castep", "mopac",
+        "openmolcas", "dalton", "cfour", "siesta", "adf", "terachem",
+        "jaguar", "quantumatk", "mace_off", "torchani", "mace_mp",
+        "chgnet", "openmm", "uma", "matgl", "mattersim", "matlantis",
+        "orb", "nequip", "deepmd", "aimnet2", "aceff", "mlip",
+        "lightaimd", "ferminet", "molpro", "gromacs", "amber",
+    ] = "emt"
     model_b64: str | None = None
+    model_filename: str | None = Field(default=None, max_length=255)
+    xtb_method: Literal["GFN0-xTB", "GFN1-xTB", "GFN2-xTB", "GFN-FF"] = "GFN2-xTB"
+    calculator_executable: str = Field(default="", max_length=500)
+    calculator_method: str = Field(default="PBE", max_length=100)
+    calculator_basis: str = Field(default="none", max_length=100)
+    calculator_charge: int = Field(default=0, ge=-100, le=100)
+    calculator_multiplicity: int = Field(default=1, ge=1, le=20)
+    calculator_nprocs: int = Field(default=1, ge=1, le=64)
+    calculator_options: dict[str, str | int | float | bool] = Field(default_factory=dict)
+
+
+class CalculatorRunRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    geometry_xyz: str = Field(min_length=1)
+    engine: Literal[
+        "gaussian", "orca", "nwchem", "psi4", "pyscf", "xtb", "cp2k", "vasp",
+        "gpaw", "espresso", "dftb", "qchem", "lammps", "turbomole", "gamess_us",
+        "abinit", "aims", "castep", "mopac", "openmolcas", "dalton", "cfour",
+        "siesta", "adf", "terachem", "jaguar", "quantumatk", "mace_off",
+        "torchani", "mace_mp", "chgnet", "openmm", "uma", "matgl", "mattersim",
+        "matlantis", "orb", "nequip", "deepmd", "aimnet2", "aceff", "mlip",
+        "lightaimd", "ferminet", "molpro", "gromacs", "amber",
+    ]
+    executable: str = Field(min_length=1, max_length=500)
+    method: str = Field(min_length=1, max_length=100)
+    basis: str = Field(min_length=1, max_length=100)
+    charge: int = Field(default=0, ge=-100, le=100)
+    multiplicity: int = Field(default=1, ge=1, le=20)
+    nprocs: int = Field(default=1, ge=1, le=64)
+    model_b64: str | None = None
+    model_filename: str | None = Field(default=None, max_length=255)
+    options: dict[str, str | int | float | bool] = Field(default_factory=dict)
 
 
 class FEPPlanRequest(BaseModel):
@@ -210,6 +251,14 @@ def mep_availability() -> dict:
         mace_available = True
     except ImportError:
         mace_available = False
+    xtb_available = False
+    try:
+        import xtb  # noqa: F401
+        xtb_available = True
+    except ImportError:
+        xtb_site = os.environ.get("MDK_XTB_PYTHON_SITE")
+        if xtb_site:
+            xtb_available = Path(xtb_site).is_dir()
     default_model = Path(
         os.environ.get(
             "MDK_MACE_MODEL",
@@ -222,10 +271,36 @@ def mep_availability() -> dict:
         "available": available,
         "mace_available": mace_available,
         "default_mace_model_available": default_model_available,
+        "xtb_available": xtb_available,
         "limitations": [
             "Isolated-system NEB/CI-NEB only.",
             "Endpoints are not optimized or vibrationally verified by this workflow.",
             "Convergence is not proof of a transition state or validated reaction barrier.",
+        ],
+    }
+
+
+@app.get("/api/calculators")
+def calculator_availability() -> dict:
+    available = importlib.util.find_spec("ase_calculator_workflows") is not None
+    return {
+        "enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
+        "available": available,
+        "engines": [
+            {"id": engine, "name": name, "schema": calculator_catalog.SCHEMAS.get(engine, {
+                "methods": ["PBE"],
+                "bases": ["none"],
+                "options": [],
+                "show_charge": True,
+                "show_multiplicity": True,
+                "show_nprocs": True,
+            })}
+            for engine, name in calculator_catalog.CALCULATORS
+        ],
+        "limitations": [
+            "Single-point energies only; these runs do not produce NEB forces.",
+            "External engines require their own executables, licenses, models, bases, or environment.",
+            "Results require convergence and scientific validation; package availability is not proof of an engine install.",
         ],
     }
 
@@ -369,6 +444,83 @@ def download_fep_artifact(task_id: str, artifact: str) -> FileResponse:
     return fep_file(path, f"fep-{task_id}-{path.name}", entry[1])
 
 
+@app.post("/api/projects/{project_id}/calculator/runs", status_code=202)
+def submit_calculator_run(project_id: str, request: CalculatorRunRequest) -> dict:
+    require_local_jobs()
+    schema = calculator_catalog.SCHEMAS.get(request.engine)
+    if schema:
+        if request.method not in schema["methods"]:
+            raise HTTPException(422, f"{calculator_catalog.ENGINE_NAMES[request.engine]} requires method one of: {', '.join(schema['methods'])}.")
+        if request.basis not in schema["bases"]:
+            raise HTTPException(422, f"{calculator_catalog.ENGINE_NAMES[request.engine]} requires basis one of: {', '.join(schema['bases'])}.")
+        allowed_options = {option["key"] for option in schema["options"]}
+        unknown_options = set(request.options) - allowed_options
+        if unknown_options:
+            raise HTTPException(422, f"Unsupported options for {request.engine}: {', '.join(sorted(unknown_options))}.")
+    model_b64 = None
+    if request.model_b64:
+        try:
+            model_b64 = base64.b64decode(request.model_b64, validate=True).decode("latin1")
+        except Exception as exc:
+            raise HTTPException(422, "The calculator model file could not be decoded.") from exc
+    config = {
+        "engine": request.engine,
+        "executable": request.executable,
+        "method": request.method,
+        "basis": request.basis,
+        "charge": request.charge,
+        "multiplicity": request.multiplicity,
+        "nprocs": request.nprocs,
+        "model_b64": model_b64,
+        "model_filename": Path(request.model_filename).name if request.model_filename else None,
+        "model_filename": Path(request.model_filename).name if request.model_filename else None,
+        "options": request.options,
+    }
+    try:
+        run_id = jobs.create_calculator_run(
+            project_id,
+            request.name,
+            request.geometry_xyz,
+            config,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except jobs.DailyJobLimitExceeded as exc:
+        raise HTTPException(429, str(exc)) from exc
+    return {"id": run_id, "status": "queued"}
+
+
+@app.get("/api/projects/{project_id}/calculator/runs")
+def calculator_runs(project_id: str) -> list[dict]:
+    require_local_jobs()
+    return jobs.list_calculator_runs(project_id)
+
+
+@app.get("/api/calculator/runs/{run_id}")
+def calculator_run(run_id: str) -> dict:
+    require_local_jobs()
+    run = jobs.get_calculator_run(run_id)
+    if run is None:
+        raise HTTPException(404, "Calculator run not found.")
+    return run
+
+
+@app.get("/api/calculator/runs/{run_id}/result")
+def calculator_run_result(run_id: str) -> Response:
+    require_local_jobs()
+    run = jobs.get_calculator_run_full(run_id)
+    if run is None or run["status"] != "completed":
+        raise HTTPException(404, "Completed calculator result not found.")
+    result = run["result"]
+    if not result:
+        raise HTTPException(404, "Calculator result not found.")
+    return Response(
+        json.dumps(result, indent=2) + "\n",
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="calculator-{run_id}-result.json"'},
+    )
+
+
 @app.post("/api/projects/{project_id}/mep/runs", status_code=202)
 def submit_mep_run(project_id: str, request: MEPRunRequest) -> dict:
     require_local_jobs()
@@ -387,6 +539,14 @@ def submit_mep_run(project_id: str, request: MEPRunRequest) -> dict:
         "climb": request.climb,
         "calculator": request.calculator,
         "model_b64": model_b64,
+        "xtb_method": request.xtb_method,
+        "calculator_executable": request.calculator_executable,
+        "calculator_method": request.calculator_method,
+        "calculator_basis": request.calculator_basis,
+        "calculator_charge": request.calculator_charge,
+        "calculator_multiplicity": request.calculator_multiplicity,
+        "calculator_nprocs": request.calculator_nprocs,
+        "calculator_options": request.calculator_options,
     }
     try:
         run_id = jobs.create_mep_run(
