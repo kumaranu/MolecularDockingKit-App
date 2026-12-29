@@ -678,6 +678,17 @@ def test_sqlite_mep_repository_and_use_cases(monkeypatch, tmp_path):
     assert get_mep_run(repository, run_id)["status"] == "completed"
 
 
+def test_workflow_executor_adapters(monkeypatch):
+    from app import worker
+    from app.adapters.mep_executor import ASEMEPExecutor
+    from app.adapters.calculator_executor import ASECalculatorExecutor
+
+    monkeypatch.setattr(worker, "_execute_mep", lambda run: {"workflow": "mep", "run": run["id"]})
+    monkeypatch.setattr(worker, "_execute_calculator", lambda run: {"workflow": "calculator", "run": run["id"]})
+    assert ASEMEPExecutor().execute({"id": "mep-1"})["workflow"] == "mep"
+    assert ASECalculatorExecutor().execute({"id": "calc-1"})["workflow"] == "calculator"
+
+
 def test_sqlite_calculator_repository_and_use_cases(monkeypatch, tmp_path):
     from app.adapters.sqlite_calculator_repository import SQLiteCalculatorRepository
     from app.use_cases.calculator import submit_calculator, list_calculator_runs, get_calculator_run

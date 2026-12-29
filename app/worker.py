@@ -28,9 +28,13 @@ from ase.calculators.calculator import Calculator
 from app import fep, jobs, targets
 from app.adapters.sqlite_mep_repository import SQLiteMEPRepository
 from app.adapters.sqlite_calculator_repository import SQLiteCalculatorRepository
+from app.adapters.mep_executor import ASEMEPExecutor
+from app.adapters.calculator_executor import ASECalculatorExecutor
 
 mep_repository = SQLiteMEPRepository()
 calculator_repository = SQLiteCalculatorRepository()
+mep_executor = ASEMEPExecutor()
+calculator_executor = ASECalculatorExecutor()
 
 REFERENCE = jobs.ROOT / "static" / "3sxr.pdb"
 logger = logging.getLogger(__name__)
@@ -1110,9 +1114,9 @@ def main() -> None:
                     if "fep_task" in payload:
                         result = fep.execute(payload["fep_task"])
                     elif "calculator_run" in payload:
-                        result = execute_calculator(payload["calculator_run"])
+                        result = calculator_executor.execute(payload["calculator_run"])
                     elif "mep_run" in payload:
-                        result = execute_mep(payload["mep_run"])
+                        result = mep_executor.execute(payload["mep_run"])
                     elif "md_run" in payload:
                         result = execute_md(payload["md_run"])
                     else:
@@ -1217,7 +1221,7 @@ def main() -> None:
                         try:
                             result = (
                                 execute_mep_with_timeout(mep_run, workspaces[index], job_timeout)
-                                if job_timeout is not None else execute_mep(mep_run)
+                                if job_timeout is not None else mep_executor.execute(mep_run)
                             )
                         except subprocess.TimeoutExpired:
                             logger.exception("MEP job %s timed out", mep_run["id"])
@@ -1277,7 +1281,7 @@ def main() -> None:
                         cursor = (index + 1) % len(workspaces)
                         print(f"Running calculator {calculator_run['id']}.", flush=True)
                         try:
-                            result = execute_calculator(calculator_run)
+                            result = calculator_executor.execute(calculator_run)
                         except Exception as exc:
                             logger.exception("Calculator job %s failed", calculator_run["id"])
                             calculator_repository.finish(
