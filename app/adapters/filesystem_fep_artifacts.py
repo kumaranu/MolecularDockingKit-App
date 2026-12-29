@@ -1,8 +1,11 @@
 from pathlib import Path
 
-from app import jobs
+from app.adapters.filesystem_artifact_store import FilesystemArtifactStore
 
 
 class FilesystemFEPArtifactStore:
+    def __init__(self) -> None:
+        self.store = FilesystemArtifactStore()
+
     def task_directory(self, task_id: str) -> Path:
-        return jobs.data_dir() / "fep-runs" / task_id
+        return self.store.run_directory("fep", task_id)

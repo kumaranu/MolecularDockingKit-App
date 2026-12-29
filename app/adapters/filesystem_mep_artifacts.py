@@ -1,11 +1,14 @@
 from pathlib import Path
 
-from app import jobs
+from app.adapters.filesystem_artifact_store import FilesystemArtifactStore
 
 
 class FilesystemMEPArtifactStore:
+    def __init__(self) -> None:
+        self.store = FilesystemArtifactStore()
+
     def run_directory(self, run_id: str) -> Path:
-        return jobs.data_dir() / "mep-runs" / run_id
+        return self.store.run_directory("mep", run_id)
 
     def path_xyz(self, run_id: str) -> Path:
         return self.run_directory(run_id) / "neb-output" / "path.xyz"
