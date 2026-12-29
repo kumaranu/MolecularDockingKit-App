@@ -161,6 +161,14 @@ def connect() -> sqlite3.Connection:
             result TEXT, error TEXT
         )"""
     )
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS calculator_runs (
+            id TEXT PRIMARY KEY, project_id TEXT, name TEXT NOT NULL,
+            geometry_xyz TEXT NOT NULL, config TEXT NOT NULL, status TEXT NOT NULL,
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            result TEXT, error TEXT
+        )"""
+    )
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'job_submissions'").fetchone():
         db.execute("CREATE TABLE job_submissions (day TEXT PRIMARY KEY, count INTEGER NOT NULL)")
         db.execute(
@@ -590,6 +598,101 @@ def create_md_run(
                ON CONFLICT(day) DO UPDATE SET count = count + 1"""
         )
     return run_id
+
+
+def create_calculator_run(project_id: str, name: str, geometry_xyz: str, config: dict) -> str:
+    run_id = uuid.uuid4().hex
+    with closing(connect()) as db, db:
+        if db.execute("SELECT id FROM projects WHERE id = ?", (project_id,)).fetchone() is None:
+            raise LookupError("Project not found.")
+        if os.environ.get("MDK_LOCAL_ACCOUNT") == "1":
+            submitted, _ = _daily_job_usage(db)
+            if submitted + 1 > ACCOUNT_DAILY_JOB_LIMIT:
+                raise DailyJobLimitExceeded(
+                    f"Daily limit of {ACCOUNT_DAILY_JOB_LIMIT} docking and workflow jobs would be exceeded; it resets at midnight UTC."
+                )
+        db.execute(
+            """INSERT INTO calculator_runs
+               (id, project_id, name, geometry_xyz, config, status)
+               VALUES (?, ?, ?, ?, ?, 'queued')""",
+            (run_id, project_id, name, geometry_xyz, json.dumps(config)),
+        )
+        db.execute(
+            """INSERT INTO job_submissions (day, count) VALUES (date('now'), 1)
+               ON CONFLICT(day) DO UPDATE SET count = count + 1"""
+        )
+    return run_id
+
+
+def list_calculator_runs(project_id: str) -> list[dict]:
+    with closing(connect()) as db:
+        rows = db.execute(
+            """SELECT id, project_id, name, config, status, created_at, result, error
+               FROM calculator_runs WHERE project_id = ? ORDER BY rowid DESC""",
+            (project_id,),
+        ).fetchall()
+    runs = []
+    for row in rows:
+        run = dict(row)
+        run["config"] = json.loads(run["config"])
+        run["result"] = json.loads(run["result"]) if run["result"] else None
+        runs.append(run)
+    return runs
+
+
+def get_calculator_run(run_id: str) -> dict | None:
+    with closing(connect()) as db:
+        row = db.execute("SELECT * FROM calculator_runs WHERE id = ?", (run_id,)).fetchone()
+    if row is None:
+        return None
+    run = dict(row)
+    run["config"] = json.loads(run["config"])
+    run["result"] = json.loads(run["result"]) if run["result"] else None
+    return run
+
+
+def get_calculator_run_full(run_id: str) -> dict | None:
+    with closing(connect()) as db:
+        row = db.execute("SELECT * FROM calculator_runs WHERE id = ?", (run_id,)).fetchone()
+    if row is None:
+        return None
+    run = dict(row)
+    run["config"] = json.loads(run["config"])
+    run["result"] = json.loads(run["result"]) if run["result"] else None
+    return run
+
+
+def claim_calculator_run() -> dict | None:
+    with closing(connect()) as db:
+        db.execute("BEGIN IMMEDIATE")
+        row = db.execute(
+            "SELECT * FROM calculator_runs WHERE status = 'queued' ORDER BY rowid LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return None
+        db.execute("UPDATE calculator_runs SET status = 'running' WHERE id = ?", (row["id"],))
+        return dict(row)
+
+
+def finish_calculator_run(run_id: str, *, result: dict | None = None, error: str | None = None) -> None:
+    with closing(connect()) as db, db:
+        db.execute(
+            "UPDATE calculator_runs SET status = ?, result = ?, error = ? WHERE id = ?",
+            (
+                "failed" if error else "completed",
+                json.dumps(result) if result is not None else None,
+                error,
+                run_id,
+            ),
+        )
+
+
+def fail_interrupted_calculator_runs() -> None:
+    with closing(connect()) as db:
+        db.execute(
+            "UPDATE calculator_runs SET status = 'failed', error = 'Worker stopped before this calculator run completed.' "
+            "WHERE status = 'running'"
+        )
 
 
 def create_mep_run(

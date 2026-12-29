@@ -28,6 +28,9 @@ mep = [
   "mace-torch>=0.3.3,<0.4",
   "torch>=2.4,<2.10",
 ]
+calculators = [
+  "ase-calculator-workflows @ git+https://github.com/kumaranu/ase-calculator-workflows.git@6f63df68c01f5e9b7f33b62293a440ed516c182f",
+]
 
 [tool.setuptools]
 packages = ["app"]
