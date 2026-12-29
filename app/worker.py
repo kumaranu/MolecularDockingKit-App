@@ -32,13 +32,17 @@ from app.adapters.mep_executor import ASEMEPExecutor
 from app.adapters.calculator_executor import ASECalculatorExecutor
 from app.adapters.sqlite_md_repository import SQLiteMDRepository
 from app.adapters.md_executor import ASEMDExecutor
+from app.adapters.sqlite_docking_repository import SQLiteDockingRepository
+from app.adapters.docking_executor import RDockDockingExecutor
 
 mep_repository = SQLiteMEPRepository()
 calculator_repository = SQLiteCalculatorRepository()
 md_repository = SQLiteMDRepository()
+docking_repository = SQLiteDockingRepository()
 mep_executor = ASEMEPExecutor()
 calculator_executor = ASECalculatorExecutor()
 md_executor = ASEMDExecutor()
+docking_executor = RDockDockingExecutor()
 
 REFERENCE = jobs.ROOT / "static" / "3sxr.pdb"
 logger = logging.getLogger(__name__)
@@ -1124,7 +1128,7 @@ def main() -> None:
                     elif "md_run" in payload:
                         result = md_executor.execute(payload["md_run"])
                     else:
-                        result = execute(payload["job"])
+                        result = docking_executor.execute(payload["job"])
                 json.dump({"result": result}, result_file)
             except Exception as exc:
                 logger.exception("Docking subprocess failed")
@@ -1183,7 +1187,7 @@ def main() -> None:
             for workspace in workspaces:
                 if workspace not in initialized:
                     with jobs.account_workspace(workspace):
-                        jobs.fail_interrupted_jobs()
+                        docking_repository.fail_interrupted()
                         md_repository.fail_interrupted()
                         mep_repository.fail_interrupted()
                         jobs.fail_interrupted_fep_tasks()
@@ -1199,23 +1203,23 @@ def main() -> None:
             for offset in range(len(workspaces)):
                 index = (cursor + offset) % len(workspaces)
                 with jobs.account_workspace(workspaces[index]):
-                    job = jobs.claim_job()
+                    job = docking_repository.claim()
                     if job:
                         cursor = (index + 1) % len(workspaces)
                         print(f"Running job {job['id']}.", flush=True)
                         try:
                             result = (
                                 execute_with_timeout(job, workspaces[index], job_timeout)
-                                if job_timeout is not None else execute(job)
+                                if job_timeout is not None else docking_executor.execute(job)
                             )
                         except subprocess.TimeoutExpired:
                             logger.exception("Docking job %s timed out", job["id"])
-                            jobs.finish_job(job["id"], error=f"Docking job exceeded its {job_timeout}-second time limit.")
+                            docking_repository.finish(job["id"], error=f"Docking job exceeded its {job_timeout}-second time limit.")
                         except Exception as exc:
                             logger.exception("Docking job %s failed", job["id"])
-                            jobs.finish_job(job["id"], error=str(exc) or type(exc).__name__)
+                            docking_repository.finish(job["id"], error=str(exc) or type(exc).__name__)
                         else:
-                            jobs.finish_job(job["id"], result=result)
+                            docking_repository.finish(job["id"], result=result)
                             print(f"Job {job['id']} completed.", flush=True)
                         break
                     mep_run = mep_repository.claim()
