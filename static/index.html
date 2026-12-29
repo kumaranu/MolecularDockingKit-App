@@ -112,8 +112,8 @@
           <label>Run name <input id="calculator-name" type="text" maxlength="80" value="Water single point"></label>
           <label>Engine <select id="calculator-engine"></select></label>
           <label>Executable / Python <input id="calculator-executable" type="text" placeholder="/path/to/engine or python interpreter"></label>
-          <label>Method <input id="calculator-method" type="text" value="PBE"></label>
-          <label>Basis <input id="calculator-basis" type="text" value="def2-SVP"></label>
+          <label>Method <select id="calculator-method"></select></label>
+          <label>Basis <select id="calculator-basis"></select></label>
           <label>Charge <input id="calculator-charge" type="number" min="-100" max="100" value="0"></label>
           <label>Multiplicity <input id="calculator-multiplicity" type="number" min="1" max="20" value="1"></label>
           <label>Processors <input id="calculator-nprocs" type="number" min="1" max="64" value="1"></label>
@@ -124,7 +124,7 @@ H 0.0 0.757 0.586
 H 0.0 -0.757 0.586
 </textarea></label>
           <label id="calculator-model-label" hidden>Trusted model/checkpoint <input id="calculator-model" type="file"></label>
-          <label>Advanced options JSON<textarea id="calculator-options" rows="7" spellcheck="false">{}</textarea></label>
+          <div id="calculator-option-fields" class="calculator-option-fields"></div>
         </div>
         <div class="analysis-footer"><span id="calculator-availability" class="target-intro">Checking calculator availability…</span><button id="run-calculator" class="secondary-button" type="button" disabled>Run single point →</button></div>
         <div id="calculator-status" role="status" aria-live="polite"></div>

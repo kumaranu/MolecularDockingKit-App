@@ -662,6 +662,26 @@ def test_external_calculator_catalog_and_submission(monkeypatch, tmp_path):
     assert availability.status_code == 200
     assert availability.json()["available"] is True
     assert len(availability.json()["engines"]) >= 40
+    xtb = next(engine for engine in availability.json()["engines"] if engine["id"] == "xtb")
+    assert xtb["schema"]["methods"] == ["GFN0-xTB", "GFN1-xTB", "GFN2-xTB", "GFN-FF"]
+    assert xtb["schema"]["bases"] == ["none"]
+    mismatch = client.post(
+        f"/api/projects/{client.get('/api/projects').json()[0]['id']}/calculator/runs",
+        json={
+            "name": "invalid xtb",
+            "geometry_xyz": "1\nH\nH 0 0 0\n",
+            "engine": "xtb",
+            "executable": "/bin/true",
+            "method": "PBE",
+            "basis": "none",
+            "charge": 0,
+            "multiplicity": 1,
+            "nprocs": 1,
+            "options": {},
+        },
+    )
+    assert mismatch.status_code == 422
+    assert "GFN0-xTB" in mismatch.json()["detail"]
     project = client.get("/api/projects").json()[0]
     submitted = client.post(
         f"/api/projects/{project['id']}/calculator/runs",
@@ -707,6 +727,9 @@ def test_mep_viewer_controls_and_graphs_are_present():
     assert 'id="calculator-engine"' in html
     assert 'id="calculator-geometry"' in html
     assert 'id="run-calculator"' in html
+    assert 'id="calculator-method"' in html
+    assert 'id="calculator-basis"' in html
+    assert 'id="calculator-option-fields"' in html
     assert "ASE single-point calculators" in html
     assert "refreshCalculatorRuns" in script
     assert "runCalculator" in script

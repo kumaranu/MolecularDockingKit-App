@@ -779,6 +779,66 @@ async function submitFepStage(stage) {
   }
 }
 
+function applyCalculatorSchema(engineId) {
+  const engine = (window.calculatorAvailability?.engines || []).find((item) => item.id === engineId);
+  const schema = engine?.schema;
+  if (!schema) return;
+  const method = byId("calculator-method");
+  const basis = byId("calculator-basis");
+  method.replaceChildren();
+  basis.replaceChildren();
+  for (const value of schema.methods) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    method.appendChild(option);
+  }
+  for (const value of schema.bases) {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    basis.appendChild(option);
+  }
+  byId("calculator-charge").closest("label").hidden = schema.show_charge === false;
+  byId("calculator-multiplicity").closest("label").hidden = schema.show_multiplicity === false;
+  byId("calculator-nprocs").closest("label").hidden = schema.show_nprocs === false;
+  const fields = byId("calculator-option-fields");
+  fields.replaceChildren();
+  for (const field of schema.options || []) {
+    const label = document.createElement("label");
+    label.textContent = field.label;
+    let input;
+    if (field.type === "select") {
+      input = document.createElement("select");
+      for (const choice of field.choices || []) {
+        const option = document.createElement("option");
+        option.value = choice;
+        option.textContent = choice;
+        input.appendChild(option);
+      }
+      if (field.default !== undefined) input.value = String(field.default);
+    } else if (field.type === "boolean") {
+      input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = Boolean(field.default);
+    } else {
+      input = document.createElement("input");
+      input.type = field.type === "number" ? "number" : "text";
+      if (field.type === "path") input.placeholder = "/worker-accessible/path";
+      if (field.default !== undefined) input.value = String(field.default);
+    }
+    input.dataset.optionKey = field.key;
+    input.dataset.optionType = field.type;
+    label.appendChild(input);
+    fields.appendChild(label);
+  }
+  const modelEngines = new Set([
+    "mace_off", "mace_mp", "uma", "matgl", "mattersim", "orb", "nequip",
+    "deepmd", "aimnet2", "aceff", "mlip", "lightaimd",
+  ]);
+  byId("calculator-model-label").hidden = !modelEngines.has(engineId);
+}
+
 async function refreshCalculatorRuns() {
   if (!currentProjectId) return;
   try {
@@ -840,12 +900,12 @@ async function showCalculatorRun(runId) {
 async function runCalculator() {
   try {
     if (!currentProjectId) throw new Error("Select a project first.");
-    let options = {};
-    try {
-      options = JSON.parse(byId("calculator-options").value || "{}");
-      if (Array.isArray(options) || typeof options !== "object") throw new Error("Options must be a JSON object.");
-    } catch (error) {
-      throw new Error(`Advanced options JSON is invalid: ${error.message}`);
+    const options = {};
+    for (const input of byId("calculator-option-fields").querySelectorAll("[data-option-key]")) {
+      const key = input.dataset.optionKey;
+      if (input.dataset.optionType === "boolean") options[key] = input.checked;
+      else if (input.dataset.optionType === "number") options[key] = input.value === "" ? null : Number(input.value);
+      else if (input.value !== "") options[key] = input.value;
     }
     let model_b64 = null;
     let model_filename = null;
@@ -2229,6 +2289,7 @@ async function initialize() {
   }
   try {
     const calculatorAvailability = await requestJson("/api/calculators");
+    window.calculatorAvailability = calculatorAvailability;
     const engineSelect = byId("calculator-engine");
     engineSelect.replaceChildren();
     for (const engine of calculatorAvailability.engines) {
@@ -2237,6 +2298,7 @@ async function initialize() {
       option.textContent = engine.name;
       engineSelect.appendChild(option);
     }
+    applyCalculatorSchema(engineSelect.value);
     calculatorEnabled = calculatorAvailability.enabled;
     byId("calculator-availability").textContent = calculatorEnabled
       ? "Single-point calculators enabled · external engines remain separate"
@@ -2281,11 +2343,7 @@ byId("refresh-mep").addEventListener("click", refreshMepRuns);
 byId("run-calculator").addEventListener("click", runCalculator);
 byId("refresh-calculator").addEventListener("click", refreshCalculatorRuns);
 byId("calculator-engine").addEventListener("change", (event) => {
-  const modelEngines = new Set([
-    "mace_off", "mace_mp", "uma", "matgl", "mattersim", "orb", "nequip",
-    "deepmd", "aimnet2", "aceff", "mlip", "lightaimd",
-  ]);
-  byId("calculator-model-label").hidden = !modelEngines.has(event.target.value);
+  applyCalculatorSchema(event.target.value);
 });
 byId("mep-calculator").addEventListener("change", (event) => {
   byId("mep-model-label").hidden = event.target.value !== "mace";

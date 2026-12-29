@@ -260,7 +260,14 @@ def calculator_availability() -> dict:
         "enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
         "available": available,
         "engines": [
-            {"id": engine, "name": name}
+            {"id": engine, "name": name, "schema": calculator_catalog.SCHEMAS.get(engine, {
+                "methods": ["PBE"],
+                "bases": ["none"],
+                "options": [],
+                "show_charge": True,
+                "show_multiplicity": True,
+                "show_nprocs": True,
+            })}
             for engine, name in calculator_catalog.CALCULATORS
         ],
         "limitations": [
@@ -413,6 +420,16 @@ def download_fep_artifact(task_id: str, artifact: str) -> FileResponse:
 @app.post("/api/projects/{project_id}/calculator/runs", status_code=202)
 def submit_calculator_run(project_id: str, request: CalculatorRunRequest) -> dict:
     require_local_jobs()
+    schema = calculator_catalog.SCHEMAS.get(request.engine)
+    if schema:
+        if request.method not in schema["methods"]:
+            raise HTTPException(422, f"{calculator_catalog.ENGINE_NAMES[request.engine]} requires method one of: {', '.join(schema['methods'])}.")
+        if request.basis not in schema["bases"]:
+            raise HTTPException(422, f"{calculator_catalog.ENGINE_NAMES[request.engine]} requires basis one of: {', '.join(schema['bases'])}.")
+        allowed_options = {option["key"] for option in schema["options"]}
+        unknown_options = set(request.options) - allowed_options
+        if unknown_options:
+            raise HTTPException(422, f"Unsupported options for {request.engine}: {', '.join(sorted(unknown_options))}.")
     model_b64 = None
     if request.model_b64:
         try:
