@@ -689,6 +689,27 @@ def test_workflow_executor_adapters(monkeypatch):
     assert ASECalculatorExecutor().execute({"id": "calc-1"})["workflow"] == "calculator"
 
 
+def test_md_repository_and_executor_adapters(monkeypatch, tmp_path):
+    from app import worker
+    from app.adapters.sqlite_md_repository import SQLiteMDRepository
+    from app.adapters.md_executor import ASEMDExecutor
+    from app.use_cases.md import submit_md, list_md_runs, get_md_run
+
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    repository = SQLiteMDRepository()
+    run_id = submit_md(repository, "default", "ethanol", "CCO", {"steps": 10})
+    assert get_md_run(repository, run_id)["status"] == "queued"
+    assert list_md_runs(repository, "default")[0]["id"] == run_id
+    claimed = repository.claim()
+    assert claimed["id"] == run_id
+    repository.finish(run_id, result={"steps": 10, "frames": 2})
+    assert get_md_run(repository, run_id)["status"] == "completed"
+
+    monkeypatch.setattr(worker, "execute_md", lambda run: {"workflow": "md", "run": run["id"]})
+    assert ASEMDExecutor().execute({"id": "md-1"})["workflow"] == "md"
+
+
 def test_sqlite_calculator_repository_and_use_cases(monkeypatch, tmp_path):
     from app.adapters.sqlite_calculator_repository import SQLiteCalculatorRepository
     from app.use_cases.calculator import submit_calculator, list_calculator_runs, get_calculator_run
