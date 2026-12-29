@@ -678,6 +678,28 @@ def test_sqlite_mep_repository_and_use_cases(monkeypatch, tmp_path):
     assert get_mep_run(repository, run_id)["status"] == "completed"
 
 
+def test_sqlite_calculator_repository_and_use_cases(monkeypatch, tmp_path):
+    from app.adapters.sqlite_calculator_repository import SQLiteCalculatorRepository
+    from app.use_cases.calculator import submit_calculator, list_calculator_runs, get_calculator_run
+
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    repository = SQLiteCalculatorRepository()
+    run_id = submit_calculator(
+        repository,
+        "default",
+        "repository calculator",
+        "3\nWater\nO 0 0 0\nH 0 0.757 0.586\nH 0 -0.757 0.586\n",
+        {"engine": "xtb", "method": "GFN2-xTB", "basis": "none"},
+    )
+    assert get_calculator_run(repository, run_id)["status"] == "queued"
+    assert list_calculator_runs(repository, "default")[0]["id"] == run_id
+    claimed = repository.claim()
+    assert claimed["id"] == run_id
+    repository.finish(run_id, result={"engine": "xtb", "energy_ev": -137.97})
+    assert get_calculator_run(repository, run_id)["status"] == "completed"
+
+
 def test_external_calculator_catalog_and_submission(monkeypatch, tmp_path):
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
     monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))

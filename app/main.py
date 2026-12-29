@@ -28,13 +28,18 @@ from qsar_models.descriptors import DescriptorCalculator
 from app import admet, auth, benchmark_cases, calculator_catalog, fep, jobs, targets
 from app.adapters.filesystem_mep_artifacts import FilesystemMEPArtifactStore
 from app.adapters.sqlite_mep_repository import SQLiteMEPRepository
+from app.adapters.filesystem_calculator_artifacts import FilesystemCalculatorArtifactStore
+from app.adapters.sqlite_calculator_repository import SQLiteCalculatorRepository
 from app.use_cases import mep as mep_use_cases
+from app.use_cases import calculator as calculator_use_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PUBLIC_TARGET_BYTES = 100_000_000
 app = FastAPI(title="Molecular Investigation Demo", version="0.1.0")
 mep_repository = SQLiteMEPRepository()
 mep_artifacts = FilesystemMEPArtifactStore()
+calculator_repository = SQLiteCalculatorRepository()
+calculator_artifacts = FilesystemCalculatorArtifactStore()
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 if auth.account_mode():
     auth.configure_account(app)
@@ -481,7 +486,8 @@ def submit_calculator_run(project_id: str, request: CalculatorRunRequest) -> dic
         "options": request.options,
     }
     try:
-        run_id = jobs.create_calculator_run(
+        run_id = calculator_use_cases.submit_calculator(
+            calculator_repository,
             project_id,
             request.name,
             request.geometry_xyz,
@@ -497,13 +503,13 @@ def submit_calculator_run(project_id: str, request: CalculatorRunRequest) -> dic
 @app.get("/api/projects/{project_id}/calculator/runs")
 def calculator_runs(project_id: str) -> list[dict]:
     require_local_jobs()
-    return jobs.list_calculator_runs(project_id)
+    return calculator_use_cases.list_calculator_runs(calculator_repository, project_id)
 
 
 @app.get("/api/calculator/runs/{run_id}")
 def calculator_run(run_id: str) -> dict:
     require_local_jobs()
-    run = jobs.get_calculator_run(run_id)
+    run = calculator_use_cases.get_calculator_run(calculator_repository, run_id)
     if run is None:
         raise HTTPException(404, "Calculator run not found.")
     return run
@@ -512,7 +518,7 @@ def calculator_run(run_id: str) -> dict:
 @app.get("/api/calculator/runs/{run_id}/result")
 def calculator_run_result(run_id: str) -> Response:
     require_local_jobs()
-    run = jobs.get_calculator_run_full(run_id)
+    run = calculator_use_cases.get_full_calculator_run(calculator_repository, run_id)
     if run is None or run["status"] != "completed":
         raise HTTPException(404, "Completed calculator result not found.")
     result = run["result"]
