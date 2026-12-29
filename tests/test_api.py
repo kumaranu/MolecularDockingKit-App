@@ -740,6 +740,10 @@ def test_mep_viewer_controls_and_graphs_are_present():
     assert 'id="mep-model-label"' in html
     assert 'id="mep-xtb-method-label"' in html
     assert 'value="GFN2-xTB"' in html
+    assert '<option value="orca">ORCA</option>' in html
+    assert '<option value="openmm">OpenMM</option>' in html
+    assert '<option value="amber">AMBER</option>' in html
+    assert 'id="mep-numerical-fields"' in html
     assert 'id="mep-climb"' in html
     assert 'id="mep-energy-chart"' in html
     assert 'id="mep-convergence-chart"' in html

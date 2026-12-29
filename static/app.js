@@ -2048,6 +2048,31 @@ async function runMEP() {
         model_b64 = btoa(String.fromCharCode(...new Uint8Array(bytes)));
       }
     }
+    let numericalModelB64 = null;
+    let numericalModelFilename = null;
+    if (!["emt", "mace", "xtb"].includes(calculator)) {
+      const model = byId("mep-numerical-model").files[0];
+      if (model) {
+        const bytes = new Uint8Array(await model.arrayBuffer());
+        let binary = "";
+        for (let index = 0; index < bytes.length; index += 8192) {
+          binary += String.fromCharCode(...bytes.subarray(index, index + 8192));
+        }
+        numericalModelB64 = btoa(binary);
+        numericalModelFilename = model.name;
+      }
+    }
+    let calculatorOptions = {};
+    if (!["emt", "mace", "xtb"].includes(calculator)) {
+      try {
+        calculatorOptions = JSON.parse(byId("mep-calculator-options").value || "{}");
+        if (Array.isArray(calculatorOptions) || typeof calculatorOptions !== "object") {
+          throw new Error("Options must be a JSON object.");
+        }
+      } catch (error) {
+        throw new Error(`NEB calculator options JSON is invalid: ${error.message}`);
+      }
+    }
     setProjectBusy(true);
     byId("mep-status").textContent = "Submitting NEB / CI-NEB run…";
     const run = await requestJson(`/api/projects/${currentProjectId}/mep/runs`, {
@@ -2065,7 +2090,16 @@ async function runMEP() {
         climb: byId("mep-climb").checked,
         calculator,
         xtb_method: byId("mep-xtb-method").value,
-        model_b64,
+        model_b64: calculator === "mace" ? model_b64 : numericalModelB64,
+        model_filename: numericalModelFilename,
+        model_filename: numericalModelFilename,
+        calculator_executable: byId("mep-calculator-executable").value,
+        calculator_method: byId("mep-calculator-method").value,
+        calculator_basis: byId("mep-calculator-basis").value,
+        calculator_charge: 0,
+        calculator_multiplicity: 1,
+        calculator_nprocs: 1,
+        calculator_options: calculatorOptions,
       }),
     });
     byId("mep-status").textContent = `Queued MEP run ${run.id}.`;
@@ -2347,8 +2381,15 @@ byId("calculator-engine").addEventListener("change", (event) => {
   applyCalculatorSchema(event.target.value);
 });
 byId("mep-calculator").addEventListener("change", (event) => {
-  byId("mep-model-label").hidden = event.target.value !== "mace";
-  byId("mep-xtb-method-label").hidden = event.target.value !== "xtb";
+  const value = event.target.value;
+  byId("mep-model-label").hidden = value !== "mace";
+  byId("mep-xtb-method-label").hidden = value !== "xtb";
+  const numerical = !["emt", "mace", "xtb"].includes(value);
+  byId("mep-numerical-fields").hidden = !numerical;
+  byId("mep-numerical-method").hidden = !numerical;
+  byId("mep-numerical-basis").hidden = !numerical;
+  byId("mep-numerical-options").hidden = !numerical;
+  byId("mep-numerical-model-label").hidden = !numerical;
 });
 byId("run-md").addEventListener("click", runMD);
 byId("refresh-md").addEventListener("click", refreshMdRuns);

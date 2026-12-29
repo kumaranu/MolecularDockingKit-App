@@ -23,6 +23,7 @@ from pathlib import Path
 
 from rdkit import Chem, rdBase
 from rdkit.Chem import AllChem, rdMolAlign
+from ase.calculators.calculator import Calculator
 
 from app import fep, jobs, targets
 
@@ -334,6 +335,112 @@ def mep_analysis_csv(analysis: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+class NumericalForceCalculator(Calculator):
+    implemented_properties = ["energy", "forces"]
+
+    def __init__(self, run: dict, workdir: Path, displacement: float = 0.005):
+        Calculator.__init__(self)
+        self.run = run
+        self.workdir = workdir
+        self.displacement = displacement
+        self.calculation_count = 0
+        self.last_atoms = None
+        try:
+            from ase_calculator_workflows import (
+                SinglePointConfig,
+                read_geometry,
+                run_single_point,
+            )
+            from dataclasses import fields
+            import numpy as np
+        except ImportError as exc:
+            raise RuntimeError(
+                "Numerical force NEB requires the ase-calculator-workflows package."
+            ) from exc
+        self.SinglePointConfig = SinglePointConfig
+        self.read_geometry = read_geometry
+        self.run_single_point = run_single_point
+        self.allowed_fields = {field.name for field in fields(SinglePointConfig)}
+        self.np = np
+
+    def reset(self) -> None:
+        pass
+
+    def calculate(self, atoms=None, properties=None, system_changes=None) -> None:
+        if atoms is None:
+            atoms = self.last_atoms
+        if atoms is None:
+            raise RuntimeError("Numerical force calculator has no geometry.")
+        self.last_atoms = atoms.copy()
+
+        atoms_copy = atoms.copy()
+        xyz = self.workdir / f"central-{self.calculation_count}.xyz"
+        from ase.io import write
+        write(str(xyz), atoms_copy, format="xyz")
+        central = self._single_point(atoms_copy, f"central-{self.calculation_count}")
+        forces = self.np.zeros((len(atoms_copy), 3), dtype=float)
+        for atom_index in range(len(atoms_copy)):
+            for coordinate in range(3):
+                plus = atoms_copy.copy()
+                minus = atoms_copy.copy()
+                plus.positions[atom_index, coordinate] += self.displacement
+                minus.positions[atom_index, coordinate] -= self.displacement
+                plus_energy = self._single_point(plus, f"plus-{self.calculation_count}-{atom_index}-{coordinate}")
+                minus_energy = self._single_point(minus, f"minus-{self.calculation_count}-{atom_index}-{coordinate}")
+                forces[atom_index, coordinate] = -(plus_energy - minus_energy) / (2 * self.displacement)
+        self.calculation_count += 1
+        self.results = {
+            "energy": central,
+            "forces": forces,
+        }
+
+    def _single_point(self, atoms, label: str) -> float:
+        config_values = self.run
+        options = dict(config_values.get("calculator_options") or {})
+        allowed_options = {
+            key: value for key, value in options.items()
+            if key in self.allowed_fields
+        }
+        engine = config_values["calculator"]
+        model_b64 = config_values.get("model_b64")
+        model_filename = config_values.get("model_filename")
+        model_path = self.workdir / (model_filename or "trusted-model")
+        if model_b64 and not model_path.exists():
+            model_path.write_bytes(model_b64.encode("latin1"))
+
+        model_options = {
+            "mace_off": "mace_model_path",
+            "mace_mp": "mace_model_path",
+            "uma": "uma_model_path",
+            "matgl": "matgl_model_dir",
+            "mattersim": "mattersim_model_path",
+            "orb": "orb_model_path",
+            "nequip": "nequip_model_path",
+            "deepmd": "deepmd_model_path",
+            "aimnet2": "aimnet2_model_path",
+            "aceff": "aceff_model_path",
+            "mlip": "mlip_model_path",
+            "lightaimd": "lightaimd_basis_path",
+        }
+        if model_b64 and engine in model_options:
+            allowed_options[model_options[engine]] = str(model_path)
+
+        config = self.SinglePointConfig(
+            engine=engine,
+            method=config_values.get("calculator_method", "PBE"),
+            basis=config_values.get("calculator_basis", "none"),
+            charge=config_values.get("calculator_charge", 0),
+            multiplicity=config_values.get("calculator_multiplicity", 1),
+            executable=config_values.get("calculator_executable", ""),
+            nprocs=config_values.get("calculator_nprocs", 1),
+            **allowed_options,
+        )
+        output = self.workdir / f"numerical-{label}-{self.calculation_count}"
+        if not output.exists():
+            result = self.run_single_point(atoms, str(output), config)
+            return float(result.energy_ev)
+        raise RuntimeError("Numerical force output path collision.")
+
 def _execute_mep(run: dict) -> dict:
     try:
         from ase_ts_mep_workflows import NEBConfig, read_endpoint, run_neb
@@ -403,6 +510,28 @@ def _execute_mep(run: dict) -> dict:
             "xtb_method": xtb_method,
             "xtb_executable": shutil.which("xtb"),
         })
+    elif calculator_name in {
+        "gaussian", "orca", "nwchem", "psi4", "pyscf", "cp2k", "vasp",
+        "gpaw", "espresso", "dftb", "qchem", "lammps", "turbomole",
+        "gamess_us", "abinit", "aims", "castep", "mopac", "openmolcas",
+        "dalton", "cfour", "siesta", "adf", "terachem", "jaguar",
+        "quantumatk", "mace_off", "torchani", "mace_mp", "chgnet",
+        "openmm", "uma", "matgl", "mattersim", "matlantis", "orb",
+        "nequip", "deepmd", "aimnet2", "aceff", "mlip", "lightaimd",
+        "ferminet", "molpro", "gromacs", "amber",
+    }:
+        executable = config_values.get("calculator_executable", "")
+        if not executable:
+            raise RuntimeError(
+                f"{calculator_name} needs an executable or Python interpreter for numerical-force NEB."
+            )
+        calculator = NumericalForceCalculator(config_values, workdir)
+        calculator_metadata.update({
+            "calculator": calculator_name,
+            "force_method": "numerical-finite-difference",
+            "displacement_angstrom": 0.005,
+            "executable": executable,
+        })
     else:
         calculator = EMT()
 
@@ -448,7 +577,10 @@ def _execute_mep(run: dict) -> dict:
             "Isolated-system NEB/CI-NEB only.",
             "No endpoint optimization, frequency verification, IRC, solvent, periodic treatment, or FEP.",
             "A converged highest image is not automatically a validated transition state or free-energy barrier.",
-        ],
+        ] + (
+            ["Numerical catalog engines use finite-difference forces and are substantially slower than direct-force engines."]
+            if calculator_name not in {"emt", "mace", "xtb"} else []
+        ),
         "settings": metadata["config"],
         "calculator": metadata["calculator"],
         "versions": {

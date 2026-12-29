@@ -100,9 +100,26 @@ class MEPRunRequest(BaseModel):
     spring: float = Field(default=0.1, gt=0, le=10)
     interpolation: Literal["linear", "idpp"] = "linear"
     climb: bool = True
-    calculator: Literal["emt", "mace", "xtb"] = "emt"
+    calculator: Literal[
+        "emt", "mace", "xtb", "gaussian", "orca", "nwchem", "psi4", "pyscf",
+        "cp2k", "vasp", "gpaw", "espresso", "dftb", "qchem", "lammps",
+        "turbomole", "gamess_us", "abinit", "aims", "castep", "mopac",
+        "openmolcas", "dalton", "cfour", "siesta", "adf", "terachem",
+        "jaguar", "quantumatk", "mace_off", "torchani", "mace_mp",
+        "chgnet", "openmm", "uma", "matgl", "mattersim", "matlantis",
+        "orb", "nequip", "deepmd", "aimnet2", "aceff", "mlip",
+        "lightaimd", "ferminet", "molpro", "gromacs", "amber",
+    ] = "emt"
     model_b64: str | None = None
+    model_filename: str | None = Field(default=None, max_length=255)
     xtb_method: Literal["GFN0-xTB", "GFN1-xTB", "GFN2-xTB", "GFN-FF"] = "GFN2-xTB"
+    calculator_executable: str = Field(default="", max_length=500)
+    calculator_method: str = Field(default="PBE", max_length=100)
+    calculator_basis: str = Field(default="none", max_length=100)
+    calculator_charge: int = Field(default=0, ge=-100, le=100)
+    calculator_multiplicity: int = Field(default=1, ge=1, le=20)
+    calculator_nprocs: int = Field(default=1, ge=1, le=64)
+    calculator_options: dict[str, str | int | float | bool] = Field(default_factory=dict)
 
 
 class CalculatorRunRequest(BaseModel):
@@ -456,6 +473,7 @@ def submit_calculator_run(project_id: str, request: CalculatorRunRequest) -> dic
         "nprocs": request.nprocs,
         "model_b64": model_b64,
         "model_filename": Path(request.model_filename).name if request.model_filename else None,
+        "model_filename": Path(request.model_filename).name if request.model_filename else None,
         "options": request.options,
     }
     try:
@@ -522,6 +540,13 @@ def submit_mep_run(project_id: str, request: MEPRunRequest) -> dict:
         "calculator": request.calculator,
         "model_b64": model_b64,
         "xtb_method": request.xtb_method,
+        "calculator_executable": request.calculator_executable,
+        "calculator_method": request.calculator_method,
+        "calculator_basis": request.calculator_basis,
+        "calculator_charge": request.calculator_charge,
+        "calculator_multiplicity": request.calculator_multiplicity,
+        "calculator_nprocs": request.calculator_nprocs,
+        "calculator_options": request.calculator_options,
     }
     try:
         run_id = jobs.create_mep_run(
