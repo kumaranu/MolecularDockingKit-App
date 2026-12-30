@@ -39,6 +39,8 @@ from app.adapters.sqlite_fep_repository import SQLiteFEPRepository
 from app.use_cases import fep as fep_use_cases
 from app.adapters.sqlite_project_repository import SQLiteProjectRepository
 from app.use_cases import projects as project_use_cases
+from app.adapters.sqlite_account_repository import SQLiteAccountRepository
+from app.use_cases import account as account_use_cases
 from app.use_cases import targets as target_use_cases
 from app.use_cases import analysis as analysis_use_cases
 from app.composition import create_application_composition
@@ -1008,5 +1010,5 @@ def analyze(request: AnalysisRequest) -> dict:
         app_version=app.version,
     )
     if auth.account_mode():
-        jobs.save_comparison(result)
+        account_use_cases.save_comparison(SQLiteAccountRepository(), result)
     return result
