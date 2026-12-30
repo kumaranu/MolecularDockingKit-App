@@ -725,9 +725,23 @@ def test_application_composition_root():
     assert composition.docking_repository is not None
     assert composition.fep_repository is not None
     assert composition.project_repository is not None
+    assert composition.target_repository is not None
+    assert composition.molecular_analysis is not None
     assert composition.subprocess_executor is not None
     assert composition.run_coordinator is not None
     assert composition.run_coordinator.normalize_status({"status": "running"}) == RunStatus.RUNNING
+
+
+def test_application_architecture_routes_are_registered():
+    from app.main import app
+
+    paths = set(app.openapi()["paths"])
+    assert "/api/example" in paths
+    assert "/api/targets" in paths
+    assert "/api/projects" in paths
+    assert "/api/analysis" in paths
+    assert "/api/docking" in paths
+    assert "/api/docking/jobs/{job_id}" in paths
 
 
 def test_subprocess_execution_adapter(monkeypatch, tmp_path):
