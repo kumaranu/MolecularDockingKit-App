@@ -42,6 +42,7 @@ from app.adapters.sqlite_fep_repository import SQLiteFEPRepository
 from app.use_cases import fep as fep_use_cases
 from app.adapters.sqlite_project_repository import SQLiteProjectRepository
 from app.use_cases import projects as project_use_cases
+from app.use_cases import targets as target_use_cases
 from app.composition import create_application_composition
 from app.presentation.schemas import (
     AnalysisRequest,
@@ -76,6 +77,7 @@ docking_artifacts = composition.docking_artifacts
 fep_repository = composition.fep_repository
 fep_artifacts = composition.fep_artifacts
 project_repository = composition.project_repository
+target_repository = composition.target_repository
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 if auth.account_mode():
     auth.configure_account(app)
@@ -814,7 +816,8 @@ def create_custom_target(request: CustomTargetRequest) -> dict:
         math.isfinite(value) for position in conformer.GetPositions() for value in position
     ):
         raise HTTPException(422, "The reference ligand must have finite 3D coordinates.")
-    target_id = jobs.create_custom_target(
+    target_id = target_use_cases.create_target(
+        target_repository,
         name, request.receptor, request.receptor_format, request.ligand,
         request.ligand_format, request.preparation, request.chain or None,
     )
@@ -833,7 +836,7 @@ def target_input(target_id: str, kind: str) -> Response:
     if target.get("kind") == "custom":
         if kind not in {"receptor", "ligand"}:
             raise HTTPException(404, "Target input not available.")
-        custom = jobs.get_custom_target(target_id)
+        custom = target_use_cases.get_target(target_repository, target_id)
         if custom is None:
             raise HTTPException(404, "Target not found.")
         return PlainTextResponse(custom[kind])

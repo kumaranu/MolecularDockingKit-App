@@ -6,9 +6,12 @@ from pathlib import Path
 from urllib.request import urlopen
 
 from app import benchmark_cases, jobs
+from app.adapters.sqlite_target_repository import SQLiteTargetRepository
+from app.use_cases import targets as target_use_cases
 
 DEFAULT_TARGET = "3sxr"
 MAX_INPUT_BYTES = 5 * 1024 * 1024
+target_repository = SQLiteTargetRepository()
 
 
 def custom_target_info(target: dict) -> dict[str, str]:
@@ -27,7 +30,7 @@ def get_target(target_id: str) -> dict[str, str] | None:
             "category": "Kinase", "structure_url": "https://www.rcsb.org/structure/3SXR",
         }
     if target_id.startswith("custom-"):
-        target = jobs.get_custom_target(target_id)
+        target = target_use_cases.get_target(target_repository, target_id)
         return custom_target_info(target) if target else None
     return next((case for case in benchmark_cases.list_cases() if case["id"] == target_id), None)
 
@@ -36,7 +39,10 @@ def list_targets(*, include_custom: bool = False) -> list[dict[str, str]]:
     default = get_target(DEFAULT_TARGET)
     if default is None:
         raise RuntimeError("Default target is unavailable.")
-    custom = [custom_target_info(target) for target in jobs.list_custom_targets()] if include_custom else []
+    custom = [
+        custom_target_info(target)
+        for target in target_use_cases.list_targets(target_repository)
+    ] if include_custom else []
     return [default, *benchmark_cases.list_cases(), *custom]
 
 

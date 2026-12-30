@@ -770,6 +770,27 @@ def test_presentation_schema_module(monkeypatch):
     ).repeats == 3
 
 
+def test_target_repository_and_use_cases(monkeypatch, tmp_path):
+    from app.adapters.sqlite_target_repository import SQLiteTargetRepository
+    from app.use_cases.targets import create_target, get_target, list_targets
+
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    repository = SQLiteTargetRepository()
+    target_id = create_target(
+        repository,
+        "Repository target",
+        "@<TRIPOS>MOLECULE\nprepared\n@<TRIPOS>ATOM\n",
+        "mol2",
+        "ligand",
+        "sdf",
+        "prepared",
+        None,
+    )
+    assert get_target(repository, target_id)["name"] == "Repository target"
+    assert target_id in {target["id"] for target in list_targets(repository)}
+
+
 def test_project_repository_and_identity_adapter(monkeypatch, tmp_path):
     from app.adapters.sqlite_project_repository import SQLiteProjectRepository
     from app.use_cases.projects import list_projects, create_project, get_project, save_project_compounds
