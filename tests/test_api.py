@@ -681,6 +681,7 @@ def test_core_run_domain_types():
 
 def test_application_composition_root():
     from app.composition import create_application_composition
+    from app.domain import RunStatus
 
     composition = create_application_composition()
     assert composition.mep_repository is not None
@@ -690,6 +691,8 @@ def test_application_composition_root():
     assert composition.fep_repository is not None
     assert composition.project_repository is not None
     assert composition.subprocess_executor is not None
+    assert composition.run_coordinator is not None
+    assert composition.run_coordinator.normalize_status({"status": "running"}) == RunStatus.RUNNING
 
 
 def test_subprocess_execution_adapter(monkeypatch, tmp_path):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 from app.adapters.calculator_executor import ASECalculatorExecutor
 from app.adapters.docking_executor import RDockDockingExecutor
@@ -19,6 +20,9 @@ from app.adapters.sqlite_md_repository import SQLiteMDRepository
 from app.adapters.sqlite_mep_repository import SQLiteMEPRepository
 from app.adapters.sqlite_project_repository import SQLiteProjectRepository
 from app.adapters.subprocess_execution import SubprocessExecutionAdapter
+
+if TYPE_CHECKING:
+    from app.use_cases.run_coordinator import RunCoordinator
 
 
 @dataclass(frozen=True)
@@ -40,6 +44,7 @@ class ApplicationComposition:
     fep_executor: OpenFEFEPExecutor
     project_repository: SQLiteProjectRepository
     subprocess_executor: SubprocessExecutionAdapter
+    run_coordinator: "RunCoordinator | None" = None
 
 
 def create_application_composition() -> ApplicationComposition:
@@ -49,7 +54,8 @@ def create_application_composition() -> ApplicationComposition:
     docking_repository = SQLiteDockingRepository()
     fep_repository = SQLiteFEPRepository()
     project_repository = SQLiteProjectRepository()
-    return ApplicationComposition(
+    from app.use_cases.run_coordinator import RunCoordinator
+    composition = ApplicationComposition(
         mep_repository=mep_repository,
         mep_artifacts=FilesystemMEPArtifactStore(),
         mep_executor=ASEMEPExecutor(),
@@ -67,4 +73,7 @@ def create_application_composition() -> ApplicationComposition:
         fep_executor=OpenFEFEPExecutor(),
         project_repository=project_repository,
         subprocess_executor=SubprocessExecutionAdapter(),
+        run_coordinator=None,
     )
+    object.__setattr__(composition, "run_coordinator", RunCoordinator(composition))
+    return composition
