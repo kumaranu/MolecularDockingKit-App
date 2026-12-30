@@ -58,6 +58,7 @@ from app.presentation.schemas import (
     ProjectRequest,
 )
 from app.presentation.router_composition import workflow_routers
+from app.presentation.api import api_status, not_found, unavailable
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PUBLIC_TARGET_BYTES = 100_000_000
@@ -135,8 +136,6 @@ def example() -> dict:
         "target_url": "https://www.rcsb.org/structure/3SXR",
         "compounds": EXAMPLE,
     }
-
-
 @app.get("/api/docking")
 def docking_availability() -> dict:
     return {
@@ -158,15 +157,15 @@ def md_availability() -> dict:
         available = True
     except ImportError:
         available = False
-    return {
-        "enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
-        "available": available,
-        "limitations": [
+    return api_status(
+        enabled=os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
+        available=available,
+        limitations=[
             "Isolated-molecule vacuum MD only.",
             "No solvent, protein, periodic boundaries, or binding free energy.",
             "MMFF94 and default settings require scientific review.",
         ],
-    }
+    )
 
 
 @app.get("/api/mep")
@@ -192,17 +191,20 @@ def mep_availability() -> dict:
     settings = RuntimeSettings.from_environment(ROOT)
     default_model = settings.mace_model
     default_model_available = mace_available and default_model.is_file()
-    return {
-        "enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
-        "available": available,
-        "mace_available": mace_available,
-        "default_mace_model_available": default_model_available,
-        "xtb_available": xtb_available,
-        "limitations": [
+    status = api_status(
+        enabled=os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
+        available=available,
+        limitations=[
             "Isolated-system NEB/CI-NEB only.",
             "Endpoints are not optimized or vibrationally verified by this workflow.",
             "Convergence is not proof of a transition state or validated reaction barrier.",
         ],
+    )
+    return {
+        **status,
+        "mace_available": mace_available,
+        "default_mace_model_available": default_model_available,
+        "xtb_available": xtb_available,
     }
 
 
@@ -507,7 +509,7 @@ def mep_run(run_id: str) -> dict:
     require_local_jobs()
     run = mep_use_cases.get_mep_run(mep_repository, run_id)
     if run is None:
-        raise HTTPException(404, "MEP run not found.")
+        raise not_found("MEP run not found.")
     return run
 
 
