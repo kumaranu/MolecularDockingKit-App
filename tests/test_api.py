@@ -698,7 +698,10 @@ def test_layout_prototype_assets_are_available():
     javascript = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text()
     for layout in ("tabs", "left-tabs", "single"):
         assert f'data-layout="{layout}"' in html
-    for theme in ("scientific", "arctic", "midnight", "graphite", "evergreen", "warm"):
+    for theme in (
+        "scientific", "arctic", "midnight", "graphite", "evergreen", "warm",
+        "cobalt", "aurora", "spectral", "terminal", "bauhaus", "ink",
+    ):
         assert f'value="{theme}"' in html
     assert "Workflow sidebar" not in html
     assert "Pipeline" not in html
@@ -707,6 +710,8 @@ def test_layout_prototype_assets_are_available():
     assert "mdk-layout-prototype" in javascript
     assert 'body[data-layout-prototype="left-tabs"]' in css
     assert 'body[data-theme="midnight"]' in css
+    assert 'body[data-theme="terminal"]' in css
+    assert 'body[data-theme="spectral"]' in css
     assert '"Choose a target"' in javascript
     assert '"Docking jobs"' in javascript
 

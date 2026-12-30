@@ -86,7 +86,10 @@ function setPrototypeUrl(layout) {
 }
 
 function setPrototypeTheme(theme) {
-  const allowed = new Set(["scientific", "arctic", "midnight", "graphite", "evergreen", "warm"]);
+  const allowed = new Set([
+    "scientific", "arctic", "midnight", "graphite", "evergreen", "warm",
+    "cobalt", "aurora", "spectral", "terminal", "bauhaus", "ink",
+  ]);
   if (!allowed.has(theme)) theme = "scientific";
   document.body.dataset.theme = theme;
   const select = byId("theme-select");
