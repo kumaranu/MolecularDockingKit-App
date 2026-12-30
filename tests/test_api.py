@@ -692,6 +692,19 @@ def test_api_integration_helpers():
     assert validation_error("invalid").status_code == 422
 
 
+def test_catalog_router_preserves_api_paths(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from app.presentation.catalog_routes import catalog_router
+
+    application = FastAPI()
+    application.include_router(catalog_router(Path("/tmp"), [{"name": "ethanol", "smiles": "CCO"}]))
+    with TestClient(application) as catalog_client:
+        assert catalog_client.get("/api/example").json()["compounds"][0]["name"] == "ethanol"
+        assert catalog_client.get("/api/benchmark-cases").status_code == 200
+        assert catalog_client.get("/api/admet").status_code == 200
+
+
 def test_workflow_router_composition():
     from app.presentation.router_composition import workflow_routers
 
