@@ -1,4 +1,5 @@
 class ASEMDExecutor:
     def execute(self, run: dict) -> dict:
-        from app import worker
-        return worker.execute_md(run)
+        from app.executors.md import execute_md
+
+        return execute_md(run)
