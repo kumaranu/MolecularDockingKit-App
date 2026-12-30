@@ -787,6 +787,17 @@ def test_molecular_analysis_adapter_and_use_case():
     assert result["results"][0]["similarity_to_first"] == 1
 
 
+def test_optional_package_version_is_reported_when_metadata_is_missing(monkeypatch):
+    from importlib.metadata import PackageNotFoundError
+    from app.adapters import molecular_analysis
+
+    def missing(name):
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr(molecular_analysis, "version", missing)
+    assert molecular_analysis.package_version("admet-ai") == "not-installed"
+
+
 def test_target_repository_and_use_cases(monkeypatch, tmp_path):
     from app.adapters.sqlite_target_repository import SQLiteTargetRepository
     from app.use_cases.targets import create_target, get_target, list_targets

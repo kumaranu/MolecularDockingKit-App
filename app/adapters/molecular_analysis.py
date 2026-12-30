@@ -1,7 +1,7 @@
 import base64
 import logging
 from datetime import datetime, timezone
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 
 from fastapi import HTTPException
 from rdkit import Chem, rdBase
@@ -10,6 +10,13 @@ from rdkit.Chem import AllChem, DataStructs, Draw
 from MolecularDockingKit.drug_properties import calculate_drug_properties
 from qsar_models.descriptors import DescriptorCalculator
 from app import admet
+
+
+def package_version(name: str) -> str:
+    try:
+        return version(name)
+    except PackageNotFoundError:
+        return "not-installed"
 
 
 class RDKitMolecularAnalysisService:
@@ -102,9 +109,9 @@ class RDKitMolecularAnalysisService:
             },
             "versions": {
                 "rdkit": rdBase.rdkitVersion,
-                "MolecularDockingKit": version("MolecularDockingKit"),
+                "MolecularDockingKit": package_version("MolecularDockingKit"),
                 "MolecularDockingKit_required_revision": "8d423b6647e3bd3a65bc7ba4f6bb4c59a7ea3c23",
-                "ChemDiscoveryML": version("ChemDiscoveryML"),
+                "ChemDiscoveryML": package_version("ChemDiscoveryML"),
                 "ChemDiscoveryML_required_revision": "c5ebbefb54f120fad822e084eaca9e89ffad9c2d",
                 "app": app_version,
             },
@@ -118,7 +125,7 @@ class RDKitMolecularAnalysisService:
         if admet_endpoints is not None:
             result["admet"] = {
                 "model": "ADMET-AI",
-                "version": version("admet-ai"),
+                "version": package_version("admet-ai"),
                 "endpoints": admet_endpoints,
             }
             result["limitations"].append(
