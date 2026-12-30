@@ -667,6 +667,18 @@ def test_filesystem_artifact_store(monkeypatch, tmp_path):
     assert store.read_bytes("md", "artifact-test", "trajectory.sdf") == b""
 
 
+def test_core_run_domain_types():
+    from app.domain import RunOutcome, RunStatus, validate_run_outcome
+
+    assert RunStatus.COMPLETED.value == "completed"
+    completed = validate_run_outcome(RunOutcome.completed({"score": -10.0}))
+    assert completed.status == RunStatus.COMPLETED
+    assert completed.error is None
+    failed = validate_run_outcome(RunOutcome.failed("worker failed"))
+    assert failed.status == RunStatus.FAILED
+    assert failed.result is None
+
+
 def test_application_composition_root():
     from app.composition import create_application_composition
 
