@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from app.adapters.calculator_executor import ASECalculatorExecutor
@@ -22,6 +23,7 @@ from app.adapters.sqlite_project_repository import SQLiteProjectRepository
 from app.adapters.sqlite_target_repository import SQLiteTargetRepository
 from app.adapters.subprocess_execution import SubprocessExecutionAdapter
 from app.adapters.molecular_analysis import RDKitMolecularAnalysisService
+from app.adapters.local_deployment import LocalDeploymentAdapter
 
 if TYPE_CHECKING:
     from app.use_cases.run_coordinator import RunCoordinator
@@ -48,10 +50,12 @@ class ApplicationComposition:
     target_repository: SQLiteTargetRepository
     molecular_analysis: RDKitMolecularAnalysisService
     subprocess_executor: SubprocessExecutionAdapter
+    deployment: LocalDeploymentAdapter
     run_coordinator: "RunCoordinator | None" = None
 
 
 def create_application_composition() -> ApplicationComposition:
+    root = Path(__file__).resolve().parent.parent
     mep_repository = SQLiteMEPRepository()
     calculator_repository = SQLiteCalculatorRepository()
     md_repository = SQLiteMDRepository()
@@ -81,6 +85,7 @@ def create_application_composition() -> ApplicationComposition:
         target_repository=target_repository,
         molecular_analysis=molecular_analysis,
         subprocess_executor=SubprocessExecutionAdapter(),
+        deployment=LocalDeploymentAdapter(root),
         run_coordinator=None,
     )
     object.__setattr__(composition, "run_coordinator", RunCoordinator(composition))
