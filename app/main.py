@@ -59,6 +59,7 @@ from app.presentation.schemas import (
 from app.presentation.router_composition import workflow_routers
 from app.presentation.catalog_routes import catalog_router
 from app.presentation.target_routes import configure_target_routes
+from app.presentation.project_routes import configure_project_routes
 from app.adapters.sqlite_target_repository import SQLiteTargetRepository
 from app.presentation.api import not_found, unavailable
 
@@ -107,6 +108,13 @@ configure_target_routes(
     lambda: MAX_PUBLIC_TARGET_BYTES,
 )
 app.include_router(workflow_router_registry["targets"])
+configure_project_routes(
+    workflow_router_registry["projects"],
+    ROOT,
+    project_repository,
+    docking_repository,
+)
+app.include_router(workflow_router_registry["projects"])
 
 def require_local_jobs() -> None:
     if not RuntimeSettings.from_environment(ROOT).enable_local_jobs:
@@ -670,52 +678,6 @@ def mep_frame_xyz(run_id: str, frame_index: int) -> Response:
         media_type="chemical/x-xyz",
         headers={"Cache-Control": "private, max-age=3600"},
     )
-
-
-@app.get("/api/projects")
-def projects_list() -> list[dict]:
-    require_local_jobs()
-    return project_use_cases.list_projects(project_repository)
-
-
-@app.post("/api/projects", status_code=201)
-def projects_create(request: ProjectRequest) -> dict:
-    require_local_jobs()
-    name = request.name.strip()
-    if not name or not name.isprintable():
-        raise HTTPException(422, "A printable project name is required.")
-    if targets.get_target(request.target_id) is None:
-        raise HTTPException(422, "Select a known target.")
-    try:
-        return project_use_cases.create_project(project_repository, name, request.target_id)
-    except LookupError as exc:
-        raise HTTPException(422, "Select a known target.") from exc
-
-
-@app.get("/api/projects/{project_id}")
-def project_get(project_id: str) -> dict:
-    require_local_jobs()
-    project = project_use_cases.get_project(project_repository, project_id)
-    if project is None:
-        raise HTTPException(404, "Project not found.")
-    return project
-
-
-@app.put("/api/projects/{project_id}/compounds")
-def project_save_compounds(project_id: str, request: ProjectCompounds) -> dict:
-    require_local_jobs()
-    compounds = [compound.model_dump() for compound in request.compounds]
-    if not project_use_cases.save_project_compounds(project_repository, project_id, compounds):
-        raise HTTPException(404, "Project not found.")
-    return {"saved": True}
-
-
-@app.get("/api/projects/{project_id}/jobs")
-def project_jobs(project_id: str) -> list[dict]:
-    require_local_jobs()
-    if project_use_cases.get_project(project_repository, project_id) is None:
-        raise HTTPException(404, "Project not found.")
-    return docking_use_cases.list_docking_jobs(docking_repository, project_id)
 
 
 def validate_docking_compound(compound: Compound) -> dict:
