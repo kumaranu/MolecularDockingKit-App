@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import base64
+import importlib
 import json
 import logging
 import os
+import shutil
 from datetime import datetime, timezone
 from importlib.metadata import version
 from pathlib import Path
@@ -137,6 +139,29 @@ if not auth.account_mode():
         return FileResponse(ROOT / "static" / "index.html")
 
 app.include_router(catalog_router(ROOT, EXAMPLE))
+
+
+def fep_availability() -> dict:
+    available = importlib.util.find_spec("fep_workflows") is not None
+    backend_available = shutil.which("openfe") is not None
+    timeout_available = RuntimeSettings.from_environment(ROOT).job_timeout_seconds is not None
+    return {
+        "enabled": (
+            os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1"
+            and os.environ.get("MDK_ENABLE_FEP") == "1"
+            and available
+            and backend_available
+            and timeout_available
+        ),
+        "available": available,
+        "backend_available": backend_available,
+        "timeout_configured": timeout_available,
+        "limitations": [
+            "Research use only; FEP workflows and results are not scientifically validated.",
+            "Prepared aligned protein and ligand structures require expert review.",
+            "Successful jobs do not establish convergence or experimental binding affinity.",
+        ],
+    }
 
 
 def require_fep() -> None:
