@@ -1,11 +1,9 @@
 from __future__ import annotations
 
 import base64
-import importlib.util
-import io
+import importlib
 import json
 import logging
-import math
 import os
 import shutil
 from importlib.metadata import version
@@ -15,12 +13,12 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from rdkit import Chem
 from rdkit.Chem import Draw
 
-from app import admet, auth, benchmark_cases, calculator_catalog, fep, jobs, targets
+from app import admet, auth, calculator_catalog, fep, jobs, targets
 from app.config import RuntimeSettings
 from app.adapters.filesystem_mep_artifacts import FilesystemMEPArtifactStore
 from app.adapters.sqlite_mep_repository import SQLiteMEPRepository
@@ -39,16 +37,10 @@ from app.adapters.sqlite_fep_repository import SQLiteFEPRepository
 from app.use_cases import fep as fep_use_cases
 from app.adapters.sqlite_project_repository import SQLiteProjectRepository
 from app.use_cases import projects as project_use_cases
-from app.adapters.sqlite_account_repository import SQLiteAccountRepository
-from app.use_cases import account as account_use_cases
-from app.use_cases import targets as target_use_cases
-from app.use_cases import analysis as analysis_use_cases
 from app.composition import create_application_composition
 from app.presentation.schemas import (
-    AnalysisRequest,
     CalculatorRunRequest,
     Compound,
-    CustomTargetRequest,
     DockingBatch,
     DockingRequest,
     FEPLegRequest,
@@ -59,7 +51,11 @@ from app.presentation.schemas import (
     ProjectRequest,
 )
 from app.presentation.router_composition import workflow_routers
-from app.presentation.api import api_status, not_found, unavailable
+from app.presentation.catalog_routes import catalog_router
+from app.presentation.target_routes import configure_target_routes
+from app.presentation.project_routes import configure_project_routes
+from app.presentation.analysis_routes import configure_analysis_routes
+from app.presentation.api import not_found, unavailable
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PUBLIC_TARGET_BYTES = 100_000_000
@@ -78,7 +74,6 @@ fep_repository = composition.fep_repository
 fep_artifacts = composition.fep_artifacts
 project_repository = composition.project_repository
 target_repository = composition.target_repository
-molecular_analysis = composition.molecular_analysis
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 if auth.account_mode():
     auth.configure_account(app)
@@ -99,7 +94,27 @@ EXAMPLE = [
     {"name": "Acetaminophen", "smiles": "CC(=O)NC1=CC=C(O)C=C1"},
 ]
 
-
+configure_target_routes(
+    workflow_router_registry["targets"],
+    ROOT,
+    target_repository,
+    EXAMPLE,
+    lambda: MAX_PUBLIC_TARGET_BYTES,
+)
+app.include_router(workflow_router_registry["targets"])
+configure_project_routes(
+    workflow_router_registry["projects"],
+    ROOT,
+    project_repository,
+    docking_repository,
+)
+app.include_router(workflow_router_registry["projects"])
+configure_analysis_routes(
+    workflow_router_registry["analysis"],
+    ROOT,
+    app.version,
+)
+app.include_router(workflow_router_registry["analysis"])
 
 def require_local_jobs() -> None:
     if not RuntimeSettings.from_environment(ROOT).enable_local_jobs:
@@ -131,112 +146,9 @@ if not auth.account_mode():
     def index() -> FileResponse:
         return FileResponse(ROOT / "static" / "index.html")
 
-
-@app.get("/api/example")
-def example() -> dict:
-    return {
-        "target": "BMX kinase, PDB 3SXR",
-        "target_url": "https://www.rcsb.org/structure/3SXR",
-        "compounds": EXAMPLE,
-    }
-@app.get("/api/docking")
-def docking_availability() -> dict:
-    return {
-        "enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1",
-        "timeout_seconds": os.environ.get("MDK_JOB_TIMEOUT_SECONDS"),
-        "cpu_seconds": os.environ.get("MDK_JOB_CPU_SECONDS"),
-        "address_space_mb": os.environ.get("MDK_JOB_MAX_RSS_MB"),
-        "output_mb": os.environ.get("MDK_JOB_MAX_OUTPUT_MB"),
-        "account_storage_limit_bytes": os.environ.get(
-            "MDK_ACCOUNT_STORAGE_LIMIT_BYTES"
-        ),
-    }
+app.include_router(catalog_router(ROOT, EXAMPLE))
 
 
-@app.get("/api/md")
-def md_availability() -> dict:
-    try:
-        import ase_md_workflows  # noqa: F401
-        available = True
-    except ImportError:
-        available = False
-    return api_status(
-        enabled=os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
-        available=available,
-        limitations=[
-            "Isolated-molecule vacuum MD only.",
-            "No solvent, protein, periodic boundaries, or binding free energy.",
-            "MMFF94 and default settings require scientific review.",
-        ],
-    )
-
-
-@app.get("/api/mep")
-def mep_availability() -> dict:
-    try:
-        import ase_ts_mep_workflows  # noqa: F401
-        available = True
-    except ImportError:
-        available = False
-    try:
-        import mace  # noqa: F401
-        mace_available = True
-    except ImportError:
-        mace_available = False
-    xtb_available = False
-    try:
-        import xtb  # noqa: F401
-        xtb_available = True
-    except ImportError:
-        xtb_site = os.environ.get("MDK_XTB_PYTHON_SITE")
-        if xtb_site:
-            xtb_available = Path(xtb_site).is_dir()
-    settings = RuntimeSettings.from_environment(ROOT)
-    default_model = settings.mace_model
-    default_model_available = mace_available and default_model.is_file()
-    status = api_status(
-        enabled=os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
-        available=available,
-        limitations=[
-            "Isolated-system NEB/CI-NEB only.",
-            "Endpoints are not optimized or vibrationally verified by this workflow.",
-            "Convergence is not proof of a transition state or validated reaction barrier.",
-        ],
-    )
-    return {
-        **status,
-        "mace_available": mace_available,
-        "default_mace_model_available": default_model_available,
-        "xtb_available": xtb_available,
-    }
-
-
-@app.get("/api/calculators")
-def calculator_availability() -> dict:
-    available = importlib.util.find_spec("ase_calculator_workflows") is not None
-    return {
-        "enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
-        "available": available,
-        "engines": [
-            {"id": engine, "name": name, "schema": calculator_catalog.SCHEMAS.get(engine, {
-                "methods": ["PBE"],
-                "bases": ["none"],
-                "options": [],
-                "show_charge": True,
-                "show_multiplicity": True,
-                "show_nprocs": True,
-            })}
-            for engine, name in calculator_catalog.CALCULATORS
-        ],
-        "limitations": [
-            "Single-point energies only; these runs do not produce NEB forces.",
-            "External engines require their own executables, licenses, models, bases, or environment.",
-            "Results require convergence and scientific validation; package availability is not proof of an engine install.",
-        ],
-    }
-
-
-@app.get("/api/fep")
 def fep_availability() -> dict:
     available = importlib.util.find_spec("fep_workflows") is not None
     backend_available = shutil.which("openfe") is not None
@@ -245,7 +157,9 @@ def fep_availability() -> dict:
         "enabled": (
             os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1"
             and os.environ.get("MDK_ENABLE_FEP") == "1"
-            and available and backend_available and timeout_available
+            and available
+            and backend_available
+            and timeout_available
         ),
         "available": available,
         "backend_available": backend_available,
@@ -766,164 +680,6 @@ def mep_frame_xyz(run_id: str, frame_index: int) -> Response:
     )
 
 
-@app.get("/api/admet")
-def admet_availability() -> dict:
-    return admet.availability()
-
-
-@app.get("/api/benchmark-cases")
-def benchmark_case_catalog() -> list[dict[str, str]]:
-    return benchmark_cases.list_cases()
-
-
-@app.get("/api/targets")
-def target_catalog() -> list[dict[str, str]]:
-    return targets.list_targets(include_custom=os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1")
-
-
-@app.post("/api/targets/custom", status_code=201)
-def create_custom_target(request: CustomTargetRequest) -> dict:
-    require_local_jobs()
-    if "MDK_PUBLIC_ORIGIN" in os.environ and (
-        len(request.receptor) + len(request.ligand) > MAX_PUBLIC_TARGET_BYTES
-        or len(request.receptor.encode("utf-8")) + len(request.ligand.encode("utf-8")) > MAX_PUBLIC_TARGET_BYTES
-    ):
-        raise HTTPException(413, "The combined receptor and ligand must not exceed 100 MB.")
-    name = request.name.strip()
-    if not name or not name.isprintable():
-        raise HTTPException(422, "A printable target name is required.")
-    if request.preparation == "automatic":
-        if request.receptor_format != "pdb":
-            raise HTTPException(422, "Automatic preparation requires a PDB receptor.")
-        atoms = [line for line in request.receptor.splitlines() if line.startswith(("ATOM  ", "HETATM"))]
-        if not atoms:
-            raise HTTPException(422, "The receptor PDB contains no atoms.")
-        if request.chain and not any(line[21:22] == request.chain for line in atoms):
-            raise HTTPException(422, "The selected chain was not found in the receptor.")
-    else:
-        if request.receptor_format != "mol2" or request.chain:
-            raise HTTPException(422, "Prepared receptors must be MOL2 files with chains selected beforehand.")
-        if "@<TRIPOS>MOLECULE" not in request.receptor or "@<TRIPOS>ATOM" not in request.receptor:
-            raise HTTPException(422, "The prepared receptor is not a MOL2 file.")
-    if request.ligand_format == "sdf":
-        supplier = Chem.ForwardSDMolSupplier(io.BytesIO(request.ligand.encode()), removeHs=False)
-        molecules = list(supplier)
-    else:
-        molecules = [Chem.MolFromMol2Block(request.ligand, sanitize=False, removeHs=False)]
-    if len(molecules) != 1 or molecules[0] is None or molecules[0].GetNumConformers() != 1:
-        raise HTTPException(422, "Provide one reference ligand with 3D coordinates in SDF or MOL2 format.")
-    conformer = molecules[0].GetConformer()
-    if not conformer.Is3D() or not all(
-        math.isfinite(value) for position in conformer.GetPositions() for value in position
-    ):
-        raise HTTPException(422, "The reference ligand must have finite 3D coordinates.")
-    target_id = target_use_cases.create_target(
-        target_repository,
-        name, request.receptor, request.receptor_format, request.ligand,
-        request.ligand_format, request.preparation, request.chain or None,
-    )
-    target = targets.get_target(target_id)
-    if target is None:
-        raise RuntimeError("The newly created target could not be read.")
-    return target
-
-
-@app.get("/api/targets/{target_id}/input/{kind}")
-def target_input(target_id: str, kind: str) -> Response:
-    require_local_jobs()
-    target = targets.get_target(target_id)
-    if target is None:
-        raise HTTPException(404, "Target not found.")
-    if target.get("kind") == "custom":
-        if kind not in {"receptor", "ligand"}:
-            raise HTTPException(404, "Target input not available.")
-        custom = target_use_cases.get_target(target_repository, target_id)
-        if custom is None:
-            raise HTTPException(404, "Target not found.")
-        return PlainTextResponse(custom[kind])
-    if target_id == targets.DEFAULT_TARGET and kind == "receptor":
-        return FileResponse(ROOT / "static" / "3sxr.pdb", media_type="text/plain")
-    filenames = {"receptor": "receptor.pdb", "ligand": "reference.sdf" if target_id == "aa2ar" else "crystal_ligand.mol2"}
-    if target_id == targets.DEFAULT_TARGET or kind not in filenames:
-        raise HTTPException(404, "Target input not available.")
-    try:
-        path = targets.benchmark_input(target_id, filenames[kind])
-    except (OSError, ValueError) as exc:
-        raise HTTPException(502, f"Could not load benchmark input: {exc}") from exc
-    return FileResponse(path, media_type="text/plain")
-
-
-@app.get("/api/targets/{target_id}/example-compounds")
-def target_example_compounds(target_id: str) -> dict:
-    require_local_jobs()
-    if target_id == targets.DEFAULT_TARGET:
-        return {"compounds": EXAMPLE, "source": "Bundled example compounds"}
-    if targets.get_target(target_id) is None:
-        raise HTTPException(404, "Target not found.")
-    if target_id.startswith("custom-"):
-        raise HTTPException(404, "Custom targets have no example compounds.")
-    try:
-        text = targets.benchmark_input(target_id, "actives_final.ism").read_text(encoding="utf-8")
-    except (OSError, ValueError, UnicodeError) as exc:
-        raise HTTPException(502, f"Could not load benchmark compounds: {exc}") from exc
-    compounds = []
-    for line in text.splitlines()[:4]:
-        fields = line.split()
-        if len(fields) < 2:
-            raise HTTPException(502, "Benchmark compound list contains a malformed row.")
-        name = fields[2] if len(fields) > 2 else f"DUD-E {fields[1]}"
-        compounds.append(validate_docking_compound(Compound(name=name, smiles=fields[0])))
-    if not compounds:
-        raise HTTPException(502, "Benchmark compound list is empty.")
-    return {"compounds": compounds, "source": f"DUD-E {target_id} actives; first four rows"}
-
-
-@app.get("/api/projects")
-def projects_list() -> list[dict]:
-    require_local_jobs()
-    return project_use_cases.list_projects(project_repository)
-
-
-@app.post("/api/projects", status_code=201)
-def projects_create(request: ProjectRequest) -> dict:
-    require_local_jobs()
-    name = request.name.strip()
-    if not name or not name.isprintable():
-        raise HTTPException(422, "A printable project name is required.")
-    if targets.get_target(request.target_id) is None:
-        raise HTTPException(422, "Select a known target.")
-    try:
-        return project_use_cases.create_project(project_repository, name, request.target_id)
-    except LookupError as exc:
-        raise HTTPException(422, "Select a known target.") from exc
-
-
-@app.get("/api/projects/{project_id}")
-def project_get(project_id: str) -> dict:
-    require_local_jobs()
-    project = project_use_cases.get_project(project_repository, project_id)
-    if project is None:
-        raise HTTPException(404, "Project not found.")
-    return project
-
-
-@app.put("/api/projects/{project_id}/compounds")
-def project_save_compounds(project_id: str, request: ProjectCompounds) -> dict:
-    require_local_jobs()
-    compounds = [compound.model_dump() for compound in request.compounds]
-    if not project_use_cases.save_project_compounds(project_repository, project_id, compounds):
-        raise HTTPException(404, "Project not found.")
-    return {"saved": True}
-
-
-@app.get("/api/projects/{project_id}/jobs")
-def project_jobs(project_id: str) -> list[dict]:
-    require_local_jobs()
-    if project_use_cases.get_project(project_repository, project_id) is None:
-        raise HTTPException(404, "Project not found.")
-    return docking_use_cases.list_docking_jobs(docking_repository, project_id)
-
-
 def validate_docking_compound(compound: Compound) -> dict:
     name = compound.name.strip()
     smiles = compound.smiles.strip()
@@ -990,25 +746,3 @@ def docking_job_receptor(job_id: str) -> FileResponse:
     if not path.is_file():
         raise HTTPException(404, "Job receptor not available.")
     return FileResponse(path, media_type="text/plain")
-
-
-@app.post("/api/analysis")
-def analyze(request: AnalysisRequest) -> dict:
-    if request.include_admet and len(request.compounds) > admet.MAX_COMPOUNDS:
-        raise HTTPException(422, f"ADMET supports at most {admet.MAX_COMPOUNDS} compounds per calculation.")
-    if request.target_id.startswith("custom-"):
-        require_local_jobs()
-    target = targets.get_target(request.target_id)
-    if target is None:
-        raise HTTPException(422, "Select a known target.")
-    result = analysis_use_cases.analyze_compounds(
-        molecular_analysis,
-        [compound.model_dump() for compound in request.compounds],
-        target,
-        include_admet=request.include_admet,
-        similarity=request.similarity,
-        app_version=app.version,
-    )
-    if auth.account_mode():
-        account_use_cases.save_comparison(SQLiteAccountRepository(), result)
-    return result
