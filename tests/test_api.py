@@ -696,10 +696,19 @@ def test_layout_prototype_assets_are_available():
     html = (Path(__file__).resolve().parents[1] / "static" / "index.html").read_text()
     css = (Path(__file__).resolve().parents[1] / "static" / "style.css").read_text()
     javascript = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text()
-    for layout in ("default", "tabs", "sidebar", "pipeline", "cards", "wizard"):
+    for layout in ("tabs", "left-tabs", "single"):
         assert f'data-layout="{layout}"' in html
+    for theme in ("scientific", "arctic", "midnight", "graphite", "evergreen", "warm"):
+        assert f'value="{theme}"' in html
+    assert "Workflow sidebar" not in html
+    assert "Pipeline" not in html
+    assert "Task cards" not in html
+    assert "Wizard" not in html
     assert "mdk-layout-prototype" in javascript
-    assert 'body[data-layout-prototype="wizard"]' in css
+    assert 'body[data-layout-prototype="left-tabs"]' in css
+    assert 'body[data-theme="midnight"]' in css
+    assert '"Choose a target"' in javascript
+    assert '"Docking jobs"' in javascript
 
 
 def test_catalog_router_preserves_api_paths(monkeypatch):

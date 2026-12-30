@@ -58,24 +58,20 @@ let mdMeasurementSeries = [];
 let mdMeasurementSeriesCounter = 0;
 
 const layoutPrototypeNames = {
-  default: "Current",
   tabs: "Workflow tabs",
-  sidebar: "Workflow sidebar",
-  pipeline: "Pipeline",
-  cards: "Task cards",
-  wizard: "Wizard",
+  "left-tabs": "Tabs on left",
+  single: "One page",
 };
 
 let prototypeCards = [];
-let wizardIndex = 0;
+let prototypeOriginalCards = [];
 let activePrototypeTab = "overview";
 
 function cardWorkflow(card) {
   const heading = card.querySelector("h2")?.textContent || "";
-  if (/Choose a target|Compare molecular properties|Compound overview/i.test(heading)) return "overview";
-  if (/Add compounds/i.test(heading)) return "docking";
-  if (/docking|Submit/i.test(heading)) return "docking";
-  if (/dynamics|Molecular dynamics/i.test(heading)) return "md";
+  if (/Choose a target/i.test(heading)) return "overview";
+  if (/Add compounds|Submit docking|Docking jobs/i.test(heading)) return "docking";
+  if (/Small-molecule dynamics|Molecular dynamics runs/i.test(heading)) return "md";
   if (/calculator/i.test(heading)) return "calculator";
   if (/free energy|FEP/i.test(heading)) return "fep";
   if (/transition-state|minimum-energy|MEP/i.test(heading)) return "mep";
@@ -84,16 +80,31 @@ function cardWorkflow(card) {
 
 function setPrototypeUrl(layout) {
   const url = new URL(location.href);
-  if (layout === "default") url.searchParams.delete("layout");
-  else url.searchParams.set("layout", layout);
+  url.searchParams.set("layout", layout);
   history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
   localStorage.setItem("mdk-layout-prototype", layout);
 }
 
+function setPrototypeTheme(theme) {
+  const allowed = new Set(["scientific", "arctic", "midnight", "graphite", "evergreen", "warm"]);
+  if (!allowed.has(theme)) theme = "scientific";
+  document.body.dataset.theme = theme;
+  const select = byId("theme-select");
+  if (select) select.value = theme;
+  localStorage.setItem("mdk-theme", theme);
+  const url = new URL(location.href);
+  if (theme === "scientific") url.searchParams.delete("theme");
+  else url.searchParams.set("theme", theme);
+  history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
 function clearPrototypeNavigation() {
-  document.querySelectorAll(".layout-tabbar,.layout-sidebar-nav,.layout-wizard-nav").forEach((node) => node.remove());
-  for (const card of prototypeCards) {
+  document.querySelectorAll(".layout-tabbar").forEach((node) => node.remove());
+  const primary = document.querySelector("main .primary");
+  if (!primary) return;
+  for (const card of prototypeOriginalCards) {
     card.hidden = false;
+    primary.appendChild(card);
   }
 }
 
@@ -102,20 +113,23 @@ function applyLayoutPrototype(layout) {
     activePrototypeTab = layout.split(":")[1] || "overview";
     layout = "tabs";
   }
-  if (!layoutPrototypeNames[layout]) layout = "default";
+  if (layout.startsWith("left-tabs:")) {
+    activePrototypeTab = layout.split(":")[1] || "overview";
+    layout = "left-tabs";
+  }
+  if (!layoutPrototypeNames[layout]) layout = "tabs";
   document.body.dataset.layoutPrototype = layout;
   clearPrototypeNavigation();
 
   const primary = document.querySelector("main .primary");
   if (!primary) return;
-
   for (const button of document.querySelectorAll("[data-layout]")) {
     const selected = button.dataset.layout === layout;
     button.classList.toggle("active", selected);
     button.setAttribute("aria-checked", selected ? "true" : "false");
   }
 
-  if (layout === "tabs") {
+  if (layout === "tabs" || layout === "left-tabs") {
     const tabs = ["overview", "docking", "md", "calculator", "mep", "fep"];
     const labels = {
       overview: "Overview",
@@ -126,91 +140,74 @@ function applyLayoutPrototype(layout) {
       fep: "FEP",
     };
     const tabbar = document.createElement("nav");
-    tabbar.className = "layout-tabbar";
+    tabbar.className = layout === "left-tabs" ? "layout-tabbar layout-tabbar-left" : "layout-tabbar";
     tabbar.setAttribute("aria-label", "Workflow tabs");
     for (const tab of tabs) {
       const button = document.createElement("button");
       button.type = "button";
       button.dataset.tab = tab;
       button.textContent = labels[tab];
-      button.addEventListener("click", () => applyLayoutPrototype(`tabs:${tab}`));
+      button.addEventListener("click", () => {
+        activePrototypeTab = tab;
+        applyLayoutPrototype(layout);
+      });
       tabbar.appendChild(button);
     }
     primary.before(tabbar);
-
-    const selectedTab = activePrototypeTab;
     for (const card of prototypeCards) {
-      card.hidden = cardWorkflow(card) !== selectedTab;
+      card.hidden = cardWorkflow(card) !== activePrototypeTab;
     }
     for (const button of tabbar.querySelectorAll("[data-tab]")) {
-      button.classList.toggle("active", button.dataset.tab === selectedTab);
+      button.classList.toggle("active", button.dataset.tab === activePrototypeTab);
     }
   }
 
-  if (layout === "sidebar") {
-    const nav = document.createElement("nav");
-    nav.className = "layout-sidebar-nav";
-    nav.setAttribute("aria-label", "Workflow navigation");
-    for (const [workflow, label] of [
-      ["overview", "Overview"],
-      ["docking", "Docking"],
-      ["md", "Dynamics"],
-      ["calculator", "Calculators"],
-      ["mep", "NEB / MEP"],
-      ["fep", "FEP"],
-    ]) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = label;
-      button.addEventListener("click", () => {
-        const card = prototypeCards.find((item) => cardWorkflow(item) === workflow);
-        card?.scrollIntoView({ behavior: "smooth", block: "start" });
-      });
-      nav.appendChild(button);
+  if (layout === "single") {
+    const preferredHeading = [
+      "Choose a target",
+      "Add compounds",
+      "Submit docking",
+      "Docking jobs",
+      "Small-molecule dynamics",
+      "Molecular dynamics runs",
+      "ASE single-point calculators",
+      "Relative binding free energy",
+      "ASE transition-state and minimum-energy paths",
+    ];
+    const findCard = (heading) => prototypeCards.find((card) =>
+      card.querySelector("h2")?.textContent === heading
+    );
+    for (const heading of preferredHeading) {
+      const card = findCard(heading);
+      if (card) primary.appendChild(card);
     }
-    primary.before(nav);
   }
 
-  if (layout === "wizard") {
-    const nav = document.createElement("nav");
-    nav.className = "layout-wizard-nav";
-    nav.setAttribute("aria-label", "Setup wizard");
-    for (let index = 0; index < prototypeCards.length; index++) {
-      const heading = prototypeCards[index].querySelector("h2")?.textContent || `Step ${index + 1}`;
-      const button = document.createElement("button");
-      button.type = "button";
-      button.textContent = `${index + 1}. ${heading}`;
-      button.addEventListener("click", () => {
-        wizardIndex = index;
-        applyLayoutPrototype("wizard");
-      });
-      nav.appendChild(button);
-    }
-    primary.before(nav);
-    wizardIndex = Math.min(wizardIndex, prototypeCards.length - 1);
-    prototypeCards.forEach((card, index) => {
-      card.hidden = index !== wizardIndex;
-    });
-  }
-  setPrototypeUrl(layout.startsWith("tabs:") ? "tabs" : layout);
+  setPrototypeUrl(layout);
 }
 
 function setupLayoutPrototypes() {
   prototypeCards = Array.from(document.querySelectorAll("main .primary > article"));
+  prototypeOriginalCards = [...prototypeCards];
   const urlLayout = new URL(location.href).searchParams.get("layout");
   const savedLayout = localStorage.getItem("mdk-layout-prototype");
-  const initialLayout = urlLayout || savedLayout || "default";
-  if (initialLayout.startsWith("tabs:")) {
-    activePrototypeTab = initialLayout.split(":")[1] || "overview";
-  }
-  applyLayoutPrototype(initialLayout.startsWith("tabs") ? "tabs" : initialLayout);
+  const initialLayout = layoutPrototypeNames[urlLayout] ? urlLayout : (layoutPrototypeNames[savedLayout] ? savedLayout : "tabs");
+
+  const urlTheme = new URL(location.href).searchParams.get("theme");
+  const savedTheme = localStorage.getItem("mdk-theme");
+  setPrototypeTheme(urlTheme || savedTheme || "scientific");
+
+  const tabLayout = initialLayout.startsWith("tabs:") ? "tabs" : initialLayout;
+  applyLayoutPrototype(tabLayout);
 
   document.querySelectorAll("[data-layout]").forEach((button) => {
     button.addEventListener("click", () => {
-      if (button.dataset.layout === "tabs") activePrototypeTab = "overview";
-      if (button.dataset.layout === "wizard") wizardIndex = 0;
+      activePrototypeTab = "overview";
       applyLayoutPrototype(button.dataset.layout);
     });
+  });
+  byId("theme-select")?.addEventListener("change", (event) => {
+    setPrototypeTheme(event.target.value);
   });
 }
 
