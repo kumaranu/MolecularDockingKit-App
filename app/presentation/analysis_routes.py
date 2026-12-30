@@ -1,7 +1,7 @@
 import base64
 import logging
 from datetime import datetime, timezone
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 
 from fastapi import APIRouter, HTTPException
 from rdkit import Chem, rdBase
@@ -14,6 +14,13 @@ from app.adapters.sqlite_account_repository import SQLiteAccountRepository
 from app.config import RuntimeSettings
 from app.presentation.schemas import AnalysisRequest
 from app.use_cases import account as account_use_cases
+
+
+def package_version(name: str) -> str:
+    try:
+        return version(name)
+    except PackageNotFoundError:
+        return "not-installed"
 
 
 def configure_analysis_routes(router: APIRouter, root, app_version: str) -> None:
@@ -127,9 +134,9 @@ def configure_analysis_routes(router: APIRouter, root, app_version: str) -> None
             },
             "versions": {
                 "rdkit": rdBase.rdkitVersion,
-                "MolecularDockingKit": version("MolecularDockingKit"),
+                "MolecularDockingKit": package_version("MolecularDockingKit"),
                 "MolecularDockingKit_required_revision": "8d423b6647e3bd3a65bc7ba4f6bb4c59a7ea3c23",
-                "ChemDiscoveryML": version("ChemDiscoveryML"),
+                "ChemDiscoveryML": package_version("ChemDiscoveryML"),
                 "ChemDiscoveryML_required_revision": "c5ebbefb54f120fad822e084eaca9e89ffad9c2d",
                 "app": app_version,
             },
@@ -143,7 +150,7 @@ def configure_analysis_routes(router: APIRouter, root, app_version: str) -> None
         if admet_endpoints is not None:
             result["admet"] = {
                 "model": "ADMET-AI",
-                "version": version("admet-ai"),
+                "version": package_version("admet-ai"),
                 "endpoints": admet_endpoints,
             }
             result["limitations"].append(

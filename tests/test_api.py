@@ -811,6 +811,17 @@ def test_optional_package_version_is_reported_when_metadata_is_missing(monkeypat
     assert molecular_analysis.package_version("admet-ai") == "not-installed"
 
 
+def test_route_package_version_is_reported_when_metadata_is_missing(monkeypatch):
+    from importlib.metadata import PackageNotFoundError
+    from app.presentation import analysis_routes
+
+    def missing(name):
+        raise PackageNotFoundError(name)
+
+    monkeypatch.setattr(analysis_routes, "version", missing)
+    assert analysis_routes.package_version("admet-ai") == "not-installed"
+
+
 def test_target_repository_and_use_cases(monkeypatch, tmp_path):
     from app.adapters.sqlite_target_repository import SQLiteTargetRepository
     from app.use_cases.targets import create_target, get_target, list_targets
