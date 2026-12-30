@@ -679,6 +679,19 @@ def test_core_run_domain_types():
     assert failed.result is None
 
 
+def test_api_integration_helpers():
+    from app.presentation.api import api_status, conflict, not_found, unavailable, validation_error
+
+    status = api_status(True, True, ["test limitation"])
+    assert status["enabled"] is True
+    assert status["available"] is True
+    assert status["limitations"] == ["test limitation"]
+    assert not_found("missing").status_code == 404
+    assert conflict("busy").status_code == 409
+    assert unavailable("disabled").status_code == 503
+    assert validation_error("invalid").status_code == 422
+
+
 def test_workflow_router_composition():
     from app.presentation.router_composition import workflow_routers
 
