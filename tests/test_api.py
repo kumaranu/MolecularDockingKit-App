@@ -770,6 +770,23 @@ def test_presentation_schema_module(monkeypatch):
     ).repeats == 3
 
 
+def test_molecular_analysis_adapter_and_use_case():
+    from app.adapters.molecular_analysis import RDKitMolecularAnalysisService
+    from app.use_cases.analysis import analyze_compounds
+
+    result = analyze_compounds(
+        RDKitMolecularAnalysisService(),
+        [{"name": "ethanol", "smiles": "CCO"}],
+        {"id": "3sxr", "name": "BMX kinase", "pdb": "3SXR"},
+        include_admet=False,
+        similarity=True,
+        app_version="test",
+    )
+    assert result["status"] == "completed"
+    assert result["results"][0]["canonical_smiles"] == "CCO"
+    assert result["results"][0]["similarity_to_first"] == 1
+
+
 def test_target_repository_and_use_cases(monkeypatch, tmp_path):
     from app.adapters.sqlite_target_repository import SQLiteTargetRepository
     from app.use_cases.targets import create_target, get_target, list_targets

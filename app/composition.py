@@ -21,6 +21,7 @@ from app.adapters.sqlite_mep_repository import SQLiteMEPRepository
 from app.adapters.sqlite_project_repository import SQLiteProjectRepository
 from app.adapters.sqlite_target_repository import SQLiteTargetRepository
 from app.adapters.subprocess_execution import SubprocessExecutionAdapter
+from app.adapters.molecular_analysis import RDKitMolecularAnalysisService
 
 if TYPE_CHECKING:
     from app.use_cases.run_coordinator import RunCoordinator
@@ -45,6 +46,7 @@ class ApplicationComposition:
     fep_executor: OpenFEFEPExecutor
     project_repository: SQLiteProjectRepository
     target_repository: SQLiteTargetRepository
+    molecular_analysis: RDKitMolecularAnalysisService
     subprocess_executor: SubprocessExecutionAdapter
     run_coordinator: "RunCoordinator | None" = None
 
@@ -57,6 +59,7 @@ def create_application_composition() -> ApplicationComposition:
     fep_repository = SQLiteFEPRepository()
     project_repository = SQLiteProjectRepository()
     target_repository = SQLiteTargetRepository()
+    molecular_analysis = RDKitMolecularAnalysisService()
     from app.use_cases.run_coordinator import RunCoordinator
     composition = ApplicationComposition(
         mep_repository=mep_repository,
@@ -76,6 +79,7 @@ def create_application_composition() -> ApplicationComposition:
         fep_executor=OpenFEFEPExecutor(),
         project_repository=project_repository,
         target_repository=target_repository,
+        molecular_analysis=molecular_analysis,
         subprocess_executor=SubprocessExecutionAdapter(),
         run_coordinator=None,
     )
