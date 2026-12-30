@@ -157,3 +157,23 @@ body[data-theme="ink"] .card{box-shadow:0 8px 22px #29215f12}
 body[data-theme="ink"] .primary-button{background:#29215f;border-radius:2px}body[data-theme="ink"] .primary-button:hover{background:#1f194b}
 body[data-theme="ink"] .layout-tabbar button.active,body[data-theme="ink"] .layout-tabbar-left button.active{background:#29215f;color:#fff}
 body[data-theme="ink"] .tag{background:#fff0eb;border-color:#edb0a3;color:#9f4d3d}
+
+body[data-theme="studio"]{background:#fff;font-family:"Space Grotesk",sans-serif;color:#1c2a33}
+body[data-theme="studio"] .topbar{background:#fff;border-bottom:1px solid #e8edef;color:#1c2a33}
+body[data-theme="studio"] .brand-light{color:#657a83}
+body[data-theme="studio"] .brand small{color:#8da0a6}
+body[data-theme="studio"] .top-actions{color:#64777f}
+body[data-theme="studio"] .demo-badge{border-color:#dce7e8;color:#557079}
+body[data-theme="studio"] .demo-badge span{background:#ffb547}
+body[data-theme="studio"] h1,body[data-theme="studio"] h2,body[data-theme="studio"] h3{font-family:"Space Grotesk",sans-serif}
+body[data-theme="studio"] .card{background:#fff;border:1px solid #e4e9ea;border-radius:16px;box-shadow:0 8px 28px #243b4310}
+body[data-theme="studio"] .card:nth-of-type(3n+1){border-top:5px solid #ffb547}
+body[data-theme="studio"] .card:nth-of-type(3n+2){border-top:5px solid #45b7aa}
+body[data-theme="studio"] .card:nth-of-type(3n){border-top:5px solid #6d73dc}
+body[data-theme="studio"] .primary-button{background:#6d73dc;border-radius:10px}body[data-theme="studio"] .primary-button:hover{background:#565dbd}
+body[data-theme="studio"] .secondary-button{border-color:#dce5e6;border-radius:10px}
+body[data-theme="studio"] .layout-tabbar,body[data-theme="studio"] .layout-tabbar-left{background:#fff;border:1px solid #e4e9ea}
+body[data-theme="studio"] .layout-tabbar button.active,body[data-theme="studio"] .layout-tabbar-left button.active{background:#edf8f6;color:#24857a}
+body[data-theme="studio"] .notice{background:#fff;border-color:#f0c66f;color:#6d5a31}
+body[data-theme="studio"] .tag{background:#fff0cf;border-color:#efd497;color:#806223}
+body[data-theme="studio"] textarea,body[data-theme="studio"] input,body[data-theme="studio"] select{background:#fff}

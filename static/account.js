@@ -226,4 +226,17 @@ byId("refresh-account").addEventListener("click", refreshAccount);
 byId("account-result-download").addEventListener("click", () => {
   if (selectedResult) jsonFile(selectedResult, selectedFilename);
 });
+const savedLayout = localStorage.getItem("mdk-layout-prototype") || "tabs";
+const savedTheme = localStorage.getItem("mdk-theme") || "scientific";
+byId("appearance-layout").value = savedLayout;
+byId("appearance-theme").value = savedTheme;
+document.body.dataset.theme = savedTheme;
+document.body.dataset.layoutPrototype = savedLayout;
+byId("save-appearance").addEventListener("click", () => {
+  localStorage.setItem("mdk-layout-prototype", byId("appearance-layout").value);
+  localStorage.setItem("mdk-theme", byId("appearance-theme").value);
+  document.body.dataset.theme = byId("appearance-theme").value;
+  document.body.dataset.layoutPrototype = byId("appearance-layout").value;
+  byId("appearance-status").textContent = "Saved for this browser. Return to the workspace to apply it.";
+});
 refreshAccount();

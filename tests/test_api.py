@@ -696,13 +696,14 @@ def test_layout_prototype_assets_are_available():
     html = (Path(__file__).resolve().parents[1] / "static" / "index.html").read_text()
     css = (Path(__file__).resolve().parents[1] / "static" / "style.css").read_text()
     javascript = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text()
-    for layout in ("tabs", "left-tabs", "single"):
-        assert f'data-layout="{layout}"' in html
+    account_html = (
+        Path(__file__).resolve().parents[1] / "static" / "account.html"
+    ).read_text()
     for theme in (
         "scientific", "arctic", "midnight", "graphite", "evergreen", "warm",
-        "cobalt", "aurora", "spectral", "terminal", "bauhaus", "ink",
+        "cobalt", "aurora", "spectral", "terminal", "bauhaus", "ink", "studio",
     ):
-        assert f'value="{theme}"' in html
+        assert f'value="{theme}"' in account_html
     assert "Workflow sidebar" not in html
     assert "Pipeline" not in html
     assert "Task cards" not in html
@@ -712,6 +713,12 @@ def test_layout_prototype_assets_are_available():
     assert 'body[data-theme="midnight"]' in css
     assert 'body[data-theme="terminal"]' in css
     assert 'body[data-theme="spectral"]' in css
+    assert 'body[data-theme="studio"]' in css
+    assert 'class="layout-prototype-bar"' not in html
+    assert 'id="appearance-layout"' in account_html
+    assert 'id="appearance-theme"' in account_html
+    for layout in ("tabs", "left-tabs", "single"):
+        assert f'value="{layout}"' in account_html
     assert '"Choose a target"' in javascript
     assert '"Docking jobs"' in javascript
 
