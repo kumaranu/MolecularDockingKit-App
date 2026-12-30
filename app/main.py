@@ -55,7 +55,6 @@ from app.presentation.catalog_routes import catalog_router
 from app.presentation.target_routes import configure_target_routes
 from app.presentation.project_routes import configure_project_routes
 from app.presentation.analysis_routes import configure_analysis_routes
-from app.adapters.sqlite_target_repository import SQLiteTargetRepository
 from app.presentation.api import not_found, unavailable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -74,7 +73,7 @@ docking_artifacts = composition.docking_artifacts
 fep_repository = composition.fep_repository
 fep_artifacts = composition.fep_artifacts
 project_repository = composition.project_repository
-target_repository = SQLiteTargetRepository()
+target_repository = composition.target_repository
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 if auth.account_mode():
     auth.configure_account(app)
