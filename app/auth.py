@@ -23,6 +23,9 @@ from app import account_export, jobs
 from app.adapters.keycloak_identity import KeycloakIdentity
 from app.adapters.sqlite_project_repository import SQLiteProjectRepository
 from app.config import RuntimeSettings
+from app.adapters.sqlite_account_repository import SQLiteAccountRepository
+from app.adapters.account_export import AccountExportAdapter
+from app.use_cases import account as account_use_cases
 
 ROOT = Path(__file__).resolve().parent.parent
 ORIGIN = "http://127.0.0.1:18764"
@@ -77,6 +80,8 @@ class AccountGuard(BaseHTTPMiddleware):
 
 
 def configure_account(app: FastAPI) -> None:
+    account_repository = SQLiteAccountRepository()
+    account_export_port = AccountExportAdapter()
     public_origin = os.environ.get("MDK_PUBLIC_ORIGIN")
     public = public_origin is not None
     origin = ORIGIN
@@ -157,17 +162,17 @@ def configure_account(app: FastAPI) -> None:
     @app.get("/api/account/job-quota")
     def job_quota(response: Response) -> dict[str, int | str]:
         response.headers["Cache-Control"] = "no-store"
-        return jobs.account_daily_job_quota()
+        return account_use_cases.daily_job_quota(account_repository)
 
     @app.get("/api/account/dashboard")
     def dashboard(response: Response) -> dict:
         response.headers["Cache-Control"] = "no-store"
-        return jobs.account_dashboard()
+        return account_use_cases.account_dashboard(account_repository)
 
     @app.get("/api/account/export")
     def account_export_archive() -> StreamingResponse:
         try:
-            export = account_export.AccountExport()
+            export = account_use_cases.create_export(account_export_port)
         except account_export.ExportInProgress as exc:
             raise HTTPException(409, str(exc)) from exc
         return StreamingResponse(
@@ -185,7 +190,7 @@ def configure_account(app: FastAPI) -> None:
         if kind not in {"comparisons", "docking-jobs", "md-runs", "fep-tasks", "targets", "projects", "project-compounds"}:
             raise HTTPException(404, "Account item not found.")
         try:
-            deleted = jobs.delete_account_record(kind, identifier)
+            deleted = account_use_cases.delete_account_item(account_repository, kind, identifier)
         except jobs.AccountDataConflict as exc:
             raise HTTPException(409, str(exc)) from exc
         except (OSError, RuntimeError):
@@ -200,7 +205,7 @@ def configure_account(app: FastAPI) -> None:
     @app.get("/api/account/comparisons/{comparison_id}")
     def comparison(comparison_id: str, response: Response) -> dict:
         response.headers["Cache-Control"] = "no-store"
-        result = jobs.get_comparison(comparison_id)
+        result = account_use_cases.get_comparison(account_repository, comparison_id)
         if result is None:
             raise HTTPException(404, "Comparison not found.")
         return result
@@ -208,7 +213,7 @@ def configure_account(app: FastAPI) -> None:
     @app.get("/api/account/docking-jobs/{job_id}")
     def account_job(job_id: str, response: Response) -> dict:
         response.headers["Cache-Control"] = "no-store"
-        job = jobs.get_job(job_id)
+        job = account_use_cases.get_docking_job(account_repository, job_id)
         if job is None:
             raise HTTPException(404, "Docking job not found.")
         return job
@@ -216,7 +221,7 @@ def configure_account(app: FastAPI) -> None:
     @app.get("/api/account/md-runs/{run_id}")
     def account_md_run(run_id: str, response: Response) -> dict:
         response.headers["Cache-Control"] = "no-store"
-        run = jobs.get_md_run(run_id)
+        run = account_use_cases.get_md_run(account_repository, run_id)
         if run is None:
             raise HTTPException(404, "MD run not found.")
         return run
@@ -224,16 +229,16 @@ def configure_account(app: FastAPI) -> None:
     @app.get("/api/account/projects/{project_id}/compounds")
     def account_project_compounds(project_id: str, response: Response) -> dict:
         response.headers["Cache-Control"] = "no-store"
-        project = SQLiteProjectRepository().get(project_id)
-        if project is None or project["compounds"] is None:
+        result = account_use_cases.get_project_compounds(account_repository, project_id)
+        if result is None:
             raise HTTPException(404, "Saved project compounds not found.")
-        return {"compounds": project["compounds"]}
+        return result
 
     @app.get("/api/account/targets/{target_id}/{kind}")
     def account_target_input(target_id: str, kind: str) -> PlainTextResponse:
         if kind not in {"receptor", "ligand"}:
             raise HTTPException(404, "Target input not found.")
-        target = jobs.get_custom_target(target_id)
+        target = account_use_cases.get_custom_target(account_repository, target_id)
         if target is None:
             raise HTTPException(404, "Target input not found.")
         return PlainTextResponse(target[kind], headers={"Cache-Control": "no-store"})
