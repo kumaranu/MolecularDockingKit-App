@@ -57,6 +57,163 @@ let mdShowAtomLabels = false;
 let mdMeasurementSeries = [];
 let mdMeasurementSeriesCounter = 0;
 
+const layoutPrototypeNames = {
+  tabs: "Workflow tabs",
+  "left-tabs": "Tabs on left",
+  single: "One page",
+};
+
+let prototypeCards = [];
+let prototypeOriginalCards = [];
+let activePrototypeTab = "overview";
+
+function cardWorkflow(card) {
+  const heading = card.querySelector("h2")?.textContent || "";
+  if (/Choose a target/i.test(heading)) return "overview";
+  if (/Add compounds|Submit docking|Docking jobs/i.test(heading)) return "docking";
+  if (/Small-molecule dynamics|Molecular dynamics runs/i.test(heading)) return "md";
+  if (/calculator/i.test(heading)) return "calculator";
+  if (/free energy|FEP/i.test(heading)) return "fep";
+  if (/transition-state|minimum-energy|MEP/i.test(heading)) return "mep";
+  return "overview";
+}
+
+function setPrototypeUrl(layout) {
+  const url = new URL(location.href);
+  url.searchParams.set("layout", layout);
+  history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  localStorage.setItem("mdk-layout-prototype", layout);
+}
+
+function setPrototypeTheme(theme) {
+  const allowed = new Set([
+    "scientific", "arctic", "midnight", "graphite", "evergreen", "warm",
+    "cobalt", "aurora", "spectral", "terminal", "bauhaus", "ink", "studio",
+  ]);
+  if (!allowed.has(theme)) theme = "scientific";
+  document.body.dataset.theme = theme;
+  const select = byId("theme-select");
+  if (select) select.value = theme;
+  localStorage.setItem("mdk-theme", theme);
+  const url = new URL(location.href);
+  if (theme === "scientific") url.searchParams.delete("theme");
+  else url.searchParams.set("theme", theme);
+  history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+function clearPrototypeNavigation() {
+  document.querySelectorAll(".layout-tabbar").forEach((node) => node.remove());
+  const primary = document.querySelector("main .primary");
+  if (!primary) return;
+  for (const card of prototypeOriginalCards) {
+    card.hidden = false;
+    primary.appendChild(card);
+  }
+}
+
+function applyLayoutPrototype(layout) {
+  if (layout.startsWith("tabs:")) {
+    activePrototypeTab = layout.split(":")[1] || "overview";
+    layout = "tabs";
+  }
+  if (layout.startsWith("left-tabs:")) {
+    activePrototypeTab = layout.split(":")[1] || "overview";
+    layout = "left-tabs";
+  }
+  if (!layoutPrototypeNames[layout]) layout = "tabs";
+  document.body.dataset.layoutPrototype = layout;
+  clearPrototypeNavigation();
+
+  const primary = document.querySelector("main .primary");
+  if (!primary) return;
+  for (const button of document.querySelectorAll("[data-layout]")) {
+    const selected = button.dataset.layout === layout;
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-checked", selected ? "true" : "false");
+  }
+
+  if (layout === "tabs" || layout === "left-tabs") {
+    const tabs = ["overview", "docking", "md", "calculator", "mep", "fep"];
+    const labels = {
+      overview: "Overview",
+      docking: "Docking",
+      md: "MD",
+      calculator: "Calculator",
+      mep: "NEB / MEP",
+      fep: "FEP",
+    };
+    const tabbar = document.createElement("nav");
+    tabbar.className = layout === "left-tabs" ? "layout-tabbar layout-tabbar-left" : "layout-tabbar";
+    tabbar.setAttribute("aria-label", "Workflow tabs");
+    for (const tab of tabs) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.tab = tab;
+      button.textContent = labels[tab];
+      button.addEventListener("click", () => {
+        activePrototypeTab = tab;
+        applyLayoutPrototype(layout);
+      });
+      tabbar.appendChild(button);
+    }
+    primary.before(tabbar);
+    for (const card of prototypeCards) {
+      card.hidden = cardWorkflow(card) !== activePrototypeTab;
+    }
+    for (const button of tabbar.querySelectorAll("[data-tab]")) {
+      button.classList.toggle("active", button.dataset.tab === activePrototypeTab);
+    }
+  }
+
+  if (layout === "single") {
+    const preferredHeading = [
+      "Choose a target",
+      "Add compounds",
+      "Submit docking",
+      "Docking jobs",
+      "Small-molecule dynamics",
+      "Molecular dynamics runs",
+      "ASE single-point calculators",
+      "Relative binding free energy",
+      "ASE transition-state and minimum-energy paths",
+    ];
+    const findCard = (heading) => prototypeCards.find((card) =>
+      card.querySelector("h2")?.textContent === heading
+    );
+    for (const heading of preferredHeading) {
+      const card = findCard(heading);
+      if (card) primary.appendChild(card);
+    }
+  }
+
+  setPrototypeUrl(layout);
+}
+
+function setupLayoutPrototypes() {
+  prototypeCards = Array.from(document.querySelectorAll("main .primary > article"));
+  prototypeOriginalCards = [...prototypeCards];
+  const urlLayout = new URL(location.href).searchParams.get("layout");
+  const savedLayout = localStorage.getItem("mdk-layout-prototype");
+  const initialLayout = layoutPrototypeNames[urlLayout] ? urlLayout : (layoutPrototypeNames[savedLayout] ? savedLayout : "tabs");
+
+  const urlTheme = new URL(location.href).searchParams.get("theme");
+  const savedTheme = localStorage.getItem("mdk-theme");
+  setPrototypeTheme(urlTheme || savedTheme || "scientific");
+
+  const tabLayout = initialLayout.startsWith("tabs:") ? "tabs" : initialLayout;
+  applyLayoutPrototype(tabLayout);
+
+  document.querySelectorAll("[data-layout]").forEach((button) => {
+    button.addEventListener("click", () => {
+      activePrototypeTab = "overview";
+      applyLayoutPrototype(button.dataset.layout);
+    });
+  });
+  byId("theme-select")?.addEventListener("change", (event) => {
+    setPrototypeTheme(event.target.value);
+  });
+}
+
 async function requestJson(url, options) {
   const response = await fetch(url, options);
   const data = await response.json();
@@ -2598,6 +2755,7 @@ byId("export-batch-json").addEventListener("click", () => {
     jobs,
   }, "docking-batch-results.json");
 });
+setupLayoutPrototypes();
 initialize();
 requestJson("/api/admet").then((status) => {
   byId("include-admet").disabled = !status.enabled;

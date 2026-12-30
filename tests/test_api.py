@@ -692,6 +692,37 @@ def test_api_integration_helpers():
     assert validation_error("invalid").status_code == 422
 
 
+def test_layout_prototype_assets_are_available():
+    html = (Path(__file__).resolve().parents[1] / "static" / "index.html").read_text()
+    css = (Path(__file__).resolve().parents[1] / "static" / "style.css").read_text()
+    javascript = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text()
+    account_html = (
+        Path(__file__).resolve().parents[1] / "static" / "account.html"
+    ).read_text()
+    for theme in (
+        "scientific", "arctic", "midnight", "graphite", "evergreen", "warm",
+        "cobalt", "aurora", "spectral", "terminal", "bauhaus", "ink", "studio",
+    ):
+        assert f'value="{theme}"' in account_html
+    assert "Workflow sidebar" not in html
+    assert "Pipeline" not in html
+    assert "Task cards" not in html
+    assert "Wizard" not in html
+    assert "mdk-layout-prototype" in javascript
+    assert 'body[data-layout-prototype="left-tabs"]' in css
+    assert 'body[data-theme="midnight"]' in css
+    assert 'body[data-theme="terminal"]' in css
+    assert 'body[data-theme="spectral"]' in css
+    assert 'body[data-theme="studio"]' in css
+    assert 'class="layout-prototype-bar"' not in html
+    assert 'id="appearance-layout"' in account_html
+    assert 'id="appearance-theme"' in account_html
+    for layout in ("tabs", "left-tabs", "single"):
+        assert f'value="{layout}"' in account_html
+    assert '"Choose a target"' in javascript
+    assert '"Docking jobs"' in javascript
+
+
 def test_catalog_router_preserves_api_paths(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
