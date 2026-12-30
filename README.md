@@ -469,6 +469,47 @@ The command records one JSON report and a Markdown summary under the requested
 output directory. Each run uses a fixed conformer seed, the 1N1 experimental
 ligand to define the cavity, one rDock pose, and heavy-atom symmetry-aware RMSD.
 
+## Architecture
+
+MolecularDockingKit-App is a single deployable modular monolith using a
+ports-and-adapters (hexagonal-style) structure. FastAPI routes and the worker
+are presentation/process adapters around application use cases. Scientific
+executors and persistence, identity, subprocess, artifact, and deployment
+implementations depend on ports rather than being embedded in presentation
+code.
+
+```mermaid
+flowchart LR
+    Browser[Browser / static UI] --> Main[app.main<br/>FastAPI routes]
+    Main --> Routers[Presentation routers]
+    Main --> Auth[Account / Keycloak routes]
+
+    Routers --> UseCases[Application use cases]
+    Auth --> UseCases
+
+    UseCases --> Ports[Repository / executor / artifact /<br/>identity / deployment ports]
+    Ports --> Composition[app.composition<br/>Composition root]
+
+    Composition --> SQLite[SQLite repositories]
+    Composition --> Filesystem[Filesystem artifacts]
+    Composition --> Executors[Workflow executors<br/>MEP, calculator, MD, docking, FEP]
+    Composition --> Account[Account export / repository]
+    Composition --> Deploy[Deployment adapter]
+
+    Worker[app.worker<br/>queue and subprocess coordinator] --> Composition
+    Worker --> Jobs[SQLite job queue]
+    Worker --> ExecutorProcess[Scientific worker process]
+
+    Executors --> External[External scientific tools<br/>RDKit, rDock, ASE, OpenFE,<br/>OpenMM, MACE, xTB]
+    SQLite --> Disk[(Workspace data)]
+    Filesystem --> Disk
+    Deploy --> SSH[SSH / Oracle staging]
+```
+
+The repository boundary is intentionally not split into microservices: web and
+worker processes share modules and composition, while external scientific tools
+and infrastructure remain replaceable behind adapters.
+
 ## Tests
 
 Run `pytest`. GitHub Actions tests Python 3.10–3.12.
