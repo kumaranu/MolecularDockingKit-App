@@ -1219,6 +1219,7 @@ def test_local_deploy_health_check_accepts_account_required_api():
     assert 'api_status=' in text
     assert '[[ "$api_status" == "401" ]]' in text
     assert "from mace.calculators import MACECalculator" in text
+    assert ".venv/bin/python -m pip install --disable-pip-version-check -e '.[md]'" in text
     assert "import mace_torch" not in text
 
 
