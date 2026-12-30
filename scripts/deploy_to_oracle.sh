@@ -89,6 +89,7 @@ cd "$APP_DIR"
 .venv/bin/python -m pip install --disable-pip-version-check -e .
  .venv/bin/python -m pip install --disable-pip-version-check -e '.[mep]'
  .venv/bin/python -m pip install --disable-pip-version-check -e '.[calculators]'
+ .venv/bin/python -m pip install --disable-pip-version-check -e '.[md]'
 mkdir -p "$APP_DIR/models"
 test -f "$APP_DIR/models/MACE_model_cpu_double.model" || {
   echo "Referenced MACE model is missing: $APP_DIR/models/MACE_model_cpu_double.model" >&2
