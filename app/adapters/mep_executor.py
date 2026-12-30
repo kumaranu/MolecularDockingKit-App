@@ -1,4 +1,5 @@
 class ASEMEPExecutor:
     def execute(self, run: dict) -> dict:
-        from app import worker
-        return worker._execute_mep(run)
+        from app.executors.mep import execute_mep
+
+        return execute_mep(run)
