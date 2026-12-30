@@ -26,6 +26,7 @@ from rdkit.Chem import AllChem, DataStructs, Draw
 from MolecularDockingKit.drug_properties import calculate_drug_properties
 from qsar_models.descriptors import DescriptorCalculator
 from app import admet, auth, benchmark_cases, calculator_catalog, fep, jobs, targets
+from app.config import RuntimeSettings
 from app.adapters.filesystem_mep_artifacts import FilesystemMEPArtifactStore
 from app.adapters.sqlite_mep_repository import SQLiteMEPRepository
 from app.adapters.filesystem_calculator_artifacts import FilesystemCalculatorArtifactStore
@@ -196,7 +197,7 @@ class CustomTargetRequest(BaseModel):
 
 
 def require_local_jobs() -> None:
-    if os.environ.get("MDK_ENABLE_LOCAL_JOBS") != "1":
+    if not RuntimeSettings.from_environment(ROOT).enable_local_jobs:
         raise HTTPException(503, "Local docking is disabled. See the README for setup.")
 
 
@@ -287,12 +288,8 @@ def mep_availability() -> dict:
         xtb_site = os.environ.get("MDK_XTB_PYTHON_SITE")
         if xtb_site:
             xtb_available = Path(xtb_site).is_dir()
-    default_model = Path(
-        os.environ.get(
-            "MDK_MACE_MODEL",
-            str(ROOT / "models" / "MACE_model_cpu_double.model"),
-        )
-    ).resolve()
+    settings = RuntimeSettings.from_environment(ROOT)
+    default_model = settings.mace_model
     default_model_available = mace_available and default_model.is_file()
     return {
         "enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
@@ -337,8 +334,7 @@ def calculator_availability() -> dict:
 def fep_availability() -> dict:
     available = importlib.util.find_spec("fep_workflows") is not None
     backend_available = shutil.which("openfe") is not None
-    timeout = os.environ.get("MDK_JOB_TIMEOUT_SECONDS", "")
-    timeout_available = timeout.isascii() and timeout.isdecimal() and int(timeout) > 0
+    timeout_available = RuntimeSettings.from_environment(ROOT).job_timeout_seconds is not None
     return {
         "enabled": (
             os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1"
