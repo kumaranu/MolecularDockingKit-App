@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import base64
-import io
 import json
 import logging
-import math
 import os
 from datetime import datetime, timezone
 from importlib.metadata import version
@@ -14,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from rdkit import Chem, rdBase
 from rdkit.Chem import AllChem, DataStructs, Draw
@@ -47,7 +45,6 @@ from app.presentation.schemas import (
     AnalysisRequest,
     CalculatorRunRequest,
     Compound,
-    CustomTargetRequest,
     DockingBatch,
     DockingRequest,
     FEPLegRequest,
@@ -59,6 +56,8 @@ from app.presentation.schemas import (
 )
 from app.presentation.router_composition import workflow_routers
 from app.presentation.catalog_routes import catalog_router
+from app.presentation.target_routes import configure_target_routes
+from app.adapters.sqlite_target_repository import SQLiteTargetRepository
 from app.presentation.api import not_found, unavailable
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -77,6 +76,7 @@ docking_artifacts = composition.docking_artifacts
 fep_repository = composition.fep_repository
 fep_artifacts = composition.fep_artifacts
 project_repository = composition.project_repository
+target_repository = SQLiteTargetRepository()
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 if auth.account_mode():
     auth.configure_account(app)
@@ -97,7 +97,14 @@ EXAMPLE = [
     {"name": "Acetaminophen", "smiles": "CC(=O)NC1=CC=C(O)C=C1"},
 ]
 
-
+configure_target_routes(
+    workflow_router_registry["targets"],
+    ROOT,
+    target_repository,
+    EXAMPLE,
+    lambda: MAX_PUBLIC_TARGET_BYTES,
+)
+app.include_router(workflow_router_registry["targets"])
 
 def require_local_jobs() -> None:
     if not RuntimeSettings.from_environment(ROOT).enable_local_jobs:
@@ -638,107 +645,6 @@ def mep_frame_xyz(run_id: str, frame_index: int) -> Response:
         media_type="chemical/x-xyz",
         headers={"Cache-Control": "private, max-age=3600"},
     )
-
-
-@app.get("/api/targets")
-def target_catalog() -> list[dict[str, str]]:
-    return targets.list_targets(include_custom=os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1")
-
-
-@app.post("/api/targets/custom", status_code=201)
-def create_custom_target(request: CustomTargetRequest) -> dict:
-    require_local_jobs()
-    if "MDK_PUBLIC_ORIGIN" in os.environ and (
-        len(request.receptor) + len(request.ligand) > MAX_PUBLIC_TARGET_BYTES
-        or len(request.receptor.encode("utf-8")) + len(request.ligand.encode("utf-8")) > MAX_PUBLIC_TARGET_BYTES
-    ):
-        raise HTTPException(413, "The combined receptor and ligand must not exceed 100 MB.")
-    name = request.name.strip()
-    if not name or not name.isprintable():
-        raise HTTPException(422, "A printable target name is required.")
-    if request.preparation == "automatic":
-        if request.receptor_format != "pdb":
-            raise HTTPException(422, "Automatic preparation requires a PDB receptor.")
-        atoms = [line for line in request.receptor.splitlines() if line.startswith(("ATOM  ", "HETATM"))]
-        if not atoms:
-            raise HTTPException(422, "The receptor PDB contains no atoms.")
-        if request.chain and not any(line[21:22] == request.chain for line in atoms):
-            raise HTTPException(422, "The selected chain was not found in the receptor.")
-    else:
-        if request.receptor_format != "mol2" or request.chain:
-            raise HTTPException(422, "Prepared receptors must be MOL2 files with chains selected beforehand.")
-        if "@<TRIPOS>MOLECULE" not in request.receptor or "@<TRIPOS>ATOM" not in request.receptor:
-            raise HTTPException(422, "The prepared receptor is not a MOL2 file.")
-    if request.ligand_format == "sdf":
-        supplier = Chem.ForwardSDMolSupplier(io.BytesIO(request.ligand.encode()), removeHs=False)
-        molecules = list(supplier)
-    else:
-        molecules = [Chem.MolFromMol2Block(request.ligand, sanitize=False, removeHs=False)]
-    if len(molecules) != 1 or molecules[0] is None or molecules[0].GetNumConformers() != 1:
-        raise HTTPException(422, "Provide one reference ligand with 3D coordinates in SDF or MOL2 format.")
-    conformer = molecules[0].GetConformer()
-    if not conformer.Is3D() or not all(
-        math.isfinite(value) for position in conformer.GetPositions() for value in position
-    ):
-        raise HTTPException(422, "The reference ligand must have finite 3D coordinates.")
-    target_id = jobs.create_custom_target(
-        name, request.receptor, request.receptor_format, request.ligand,
-        request.ligand_format, request.preparation, request.chain or None,
-    )
-    target = targets.get_target(target_id)
-    if target is None:
-        raise RuntimeError("The newly created target could not be read.")
-    return target
-
-
-@app.get("/api/targets/{target_id}/input/{kind}")
-def target_input(target_id: str, kind: str) -> Response:
-    require_local_jobs()
-    target = targets.get_target(target_id)
-    if target is None:
-        raise HTTPException(404, "Target not found.")
-    if target.get("kind") == "custom":
-        if kind not in {"receptor", "ligand"}:
-            raise HTTPException(404, "Target input not available.")
-        custom = jobs.get_custom_target(target_id)
-        if custom is None:
-            raise HTTPException(404, "Target not found.")
-        return PlainTextResponse(custom[kind])
-    if target_id == targets.DEFAULT_TARGET and kind == "receptor":
-        return FileResponse(ROOT / "static" / "3sxr.pdb", media_type="text/plain")
-    filenames = {"receptor": "receptor.pdb", "ligand": "reference.sdf" if target_id == "aa2ar" else "crystal_ligand.mol2"}
-    if target_id == targets.DEFAULT_TARGET or kind not in filenames:
-        raise HTTPException(404, "Target input not available.")
-    try:
-        path = targets.benchmark_input(target_id, filenames[kind])
-    except (OSError, ValueError) as exc:
-        raise HTTPException(502, f"Could not load benchmark input: {exc}") from exc
-    return FileResponse(path, media_type="text/plain")
-
-
-@app.get("/api/targets/{target_id}/example-compounds")
-def target_example_compounds(target_id: str) -> dict:
-    require_local_jobs()
-    if target_id == targets.DEFAULT_TARGET:
-        return {"compounds": EXAMPLE, "source": "Bundled example compounds"}
-    if targets.get_target(target_id) is None:
-        raise HTTPException(404, "Target not found.")
-    if target_id.startswith("custom-"):
-        raise HTTPException(404, "Custom targets have no example compounds.")
-    try:
-        text = targets.benchmark_input(target_id, "actives_final.ism").read_text(encoding="utf-8")
-    except (OSError, ValueError, UnicodeError) as exc:
-        raise HTTPException(502, f"Could not load benchmark compounds: {exc}") from exc
-    compounds = []
-    for line in text.splitlines()[:4]:
-        fields = line.split()
-        if len(fields) < 2:
-            raise HTTPException(502, "Benchmark compound list contains a malformed row.")
-        name = fields[2] if len(fields) > 2 else f"DUD-E {fields[1]}"
-        compounds.append(validate_docking_compound(Compound(name=name, smiles=fields[0])))
-    if not compounds:
-        raise HTTPException(502, "Benchmark compound list is empty.")
-    return {"compounds": compounds, "source": f"DUD-E {target_id} actives; first four rows"}
 
 
 @app.get("/api/projects")
