@@ -6,10 +6,11 @@
   <meta name="referrer" content="same-origin">
   <meta name="theme-color" content="#111b29">
   <title>Molecular Investigation | Research demo</title>
-  <link rel="stylesheet" href="/static/style.css?v=md-3d-1">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 64 64%22><rect width=%2264%22 height=%2264%22 rx=%2212%22 fill=%22%23111b29%22/><path d=%22M32 10l16 14v18L32 54 16 42V24z%22 fill=%22none%22 stroke=%22%2367d3c5%22 stroke-width=%224%22/><circle cx=%2232%22 cy=%2232%22 r=%224%22 fill=%22%2367d3c5%22/></svg>">
+  <link rel="stylesheet" href="/static/style.css?v=layout-prototypes-1">
   <script defer src="https://cdn.jsdelivr.net/npm/3dmol@2.5.2/build/3Dmol-min.js"></script>
   <script defer src="/static/comparison-details.js?v=1"></script>
-  <script defer src="/static/app.js?v=md-3d-1"></script>
+  <script defer src="/static/app.js?v=layout-prototypes-1"></script>
 </head>
 <body>
   <header class="topbar">
@@ -22,6 +23,17 @@
       <a id="target-source" class="source-link" href="https://www.rcsb.org/structure/3SXR" target="_blank" rel="noopener noreferrer">View PDB entry ↗</a>
     </div>
     <div class="notice"><strong>Research only.</strong> Docking is unvalidated and local mode has no access controls. Do not use confidential data or expose local docking to other users.</div>
+    <div class="layout-prototype-bar" aria-label="UI layout prototype">
+      <span>Layout preview</span>
+      <div class="layout-prototype-options" role="radiogroup" aria-label="Choose a layout prototype">
+        <button type="button" data-layout="default" role="radio">Current</button>
+        <button type="button" data-layout="tabs" role="radio">Workflow tabs</button>
+        <button type="button" data-layout="sidebar" role="radio">Workflow sidebar</button>
+        <button type="button" data-layout="pipeline" role="radio">Pipeline</button>
+        <button type="button" data-layout="cards" role="radio">Task cards</button>
+        <button type="button" data-layout="wizard" role="radio">Wizard</button>
+      </div>
+    </div>
     <section class="primary">
       <article class="card analysis-card">
         <div class="section-header"><div><div class="overline">01 &nbsp; TARGET</div><h2>Choose a target</h2><p>Select a project to use its target and saved compounds.</p></div></div>

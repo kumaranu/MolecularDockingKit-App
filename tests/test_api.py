@@ -692,6 +692,16 @@ def test_api_integration_helpers():
     assert validation_error("invalid").status_code == 422
 
 
+def test_layout_prototype_assets_are_available():
+    html = (Path(__file__).resolve().parents[1] / "static" / "index.html").read_text()
+    css = (Path(__file__).resolve().parents[1] / "static" / "style.css").read_text()
+    javascript = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text()
+    for layout in ("default", "tabs", "sidebar", "pipeline", "cards", "wizard"):
+        assert f'data-layout="{layout}"' in html
+    assert "mdk-layout-prototype" in javascript
+    assert 'body[data-layout-prototype="wizard"]' in css
+
+
 def test_catalog_router_preserves_api_paths(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
