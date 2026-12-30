@@ -679,6 +679,15 @@ def test_core_run_domain_types():
     assert failed.result is None
 
 
+def test_workflow_router_composition():
+    from app.presentation.router_composition import workflow_routers
+
+    routers = workflow_routers()
+    assert set(routers) == {
+        "docking", "mep", "md", "calculator", "fep", "projects", "targets", "analysis"
+    }
+
+
 def test_application_composition_root():
     from app.composition import create_application_composition
     from app.domain import RunStatus

@@ -57,11 +57,13 @@ from app.presentation.schemas import (
     ProjectCompounds,
     ProjectRequest,
 )
+from app.presentation.router_composition import workflow_routers
 
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PUBLIC_TARGET_BYTES = 100_000_000
 app = FastAPI(title="Molecular Investigation Demo", version="0.1.0")
 composition = create_application_composition()
+workflow_router_registry = workflow_routers()
 mep_repository = composition.mep_repository
 mep_artifacts = composition.mep_artifacts
 calculator_repository = composition.calculator_repository
