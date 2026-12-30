@@ -697,6 +697,29 @@ def test_runtime_and_deployment_settings(monkeypatch, tmp_path):
     assert deployment.public_url
 
 
+def test_presentation_schema_module(monkeypatch):
+    from app.presentation.schemas import (
+        Compound,
+        FEPPlanRequest,
+        MEPRunRequest,
+        ProjectRequest,
+    )
+
+    assert Compound(name="ethanol", smiles="CCO").name == "ethanol"
+    assert ProjectRequest(name="test", target_id="3sxr").target_id == "3sxr"
+    assert MEPRunRequest(
+        name="H2",
+        reactant_xyz="2\nH\nH 0 0 0\n",
+        product_xyz="2\nH\nH 1 0 0\n",
+    ).calculator == "emt"
+    assert FEPPlanRequest(
+        name="FEP",
+        protein="ATOM",
+        ligands="SDF",
+        repeats=3,
+    ).repeats == 3
+
+
 def test_project_repository_and_identity_adapter(monkeypatch, tmp_path):
     from app.adapters.sqlite_project_repository import SQLiteProjectRepository
     from app.use_cases.projects import list_projects, create_project, get_project, save_project_compounds
