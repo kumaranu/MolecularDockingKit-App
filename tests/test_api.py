@@ -667,6 +667,19 @@ def test_filesystem_artifact_store(monkeypatch, tmp_path):
     assert store.read_bytes("md", "artifact-test", "trajectory.sdf") == b""
 
 
+def test_application_composition_root():
+    from app.composition import create_application_composition
+
+    composition = create_application_composition()
+    assert composition.mep_repository is not None
+    assert composition.calculator_repository is not None
+    assert composition.md_repository is not None
+    assert composition.docking_repository is not None
+    assert composition.fep_repository is not None
+    assert composition.project_repository is not None
+    assert composition.subprocess_executor is not None
+
+
 def test_subprocess_execution_adapter(monkeypatch, tmp_path):
     from app.adapters.subprocess_execution import SubprocessExecutionAdapter
 

@@ -37,18 +37,20 @@ from app.adapters.docking_executor import RDockDockingExecutor
 from app.adapters.sqlite_fep_repository import SQLiteFEPRepository
 from app.adapters.fep_executor import OpenFEFEPExecutor
 from app.adapters.subprocess_execution import SubprocessExecutionAdapter
+from app.composition import create_application_composition
 
-mep_repository = SQLiteMEPRepository()
-calculator_repository = SQLiteCalculatorRepository()
-md_repository = SQLiteMDRepository()
-docking_repository = SQLiteDockingRepository()
-fep_repository = SQLiteFEPRepository()
-subprocess_executor = SubprocessExecutionAdapter()
-mep_executor = ASEMEPExecutor()
-calculator_executor = ASECalculatorExecutor()
-md_executor = ASEMDExecutor()
-docking_executor = RDockDockingExecutor()
-fep_executor = OpenFEFEPExecutor()
+composition = create_application_composition()
+mep_repository = composition.mep_repository
+calculator_repository = composition.calculator_repository
+md_repository = composition.md_repository
+docking_repository = composition.docking_repository
+fep_repository = composition.fep_repository
+subprocess_executor = composition.subprocess_executor
+mep_executor = composition.mep_executor
+calculator_executor = composition.calculator_executor
+md_executor = composition.md_executor
+docking_executor = composition.docking_executor
+fep_executor = composition.fep_executor
 
 REFERENCE = jobs.ROOT / "static" / "3sxr.pdb"
 logger = logging.getLogger(__name__)

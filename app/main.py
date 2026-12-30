@@ -42,6 +42,7 @@ from app.adapters.sqlite_fep_repository import SQLiteFEPRepository
 from app.use_cases import fep as fep_use_cases
 from app.adapters.sqlite_project_repository import SQLiteProjectRepository
 from app.use_cases import projects as project_use_cases
+from app.composition import create_application_composition
 from app.presentation.schemas import (
     AnalysisRequest,
     CalculatorRunRequest,
@@ -60,17 +61,18 @@ from app.presentation.schemas import (
 ROOT = Path(__file__).resolve().parent.parent
 MAX_PUBLIC_TARGET_BYTES = 100_000_000
 app = FastAPI(title="Molecular Investigation Demo", version="0.1.0")
-mep_repository = SQLiteMEPRepository()
-mep_artifacts = FilesystemMEPArtifactStore()
-calculator_repository = SQLiteCalculatorRepository()
-calculator_artifacts = FilesystemCalculatorArtifactStore()
-md_repository = SQLiteMDRepository()
-md_artifacts = FilesystemMDArtifactStore()
-docking_repository = SQLiteDockingRepository()
-docking_artifacts = FilesystemDockingArtifactStore()
-fep_repository = SQLiteFEPRepository()
-fep_artifacts = FilesystemFEPArtifactStore()
-project_repository = SQLiteProjectRepository()
+composition = create_application_composition()
+mep_repository = composition.mep_repository
+mep_artifacts = composition.mep_artifacts
+calculator_repository = composition.calculator_repository
+calculator_artifacts = composition.calculator_artifacts
+md_repository = composition.md_repository
+md_artifacts = composition.md_artifacts
+docking_repository = composition.docking_repository
+docking_artifacts = composition.docking_artifacts
+fep_repository = composition.fep_repository
+fep_artifacts = composition.fep_artifacts
+project_repository = composition.project_repository
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 if auth.account_mode():
     auth.configure_account(app)
