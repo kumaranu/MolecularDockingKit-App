@@ -15,6 +15,7 @@ from contextvars import ContextVar
 from pathlib import Path
 
 from app import benchmark_cases
+from app.domain import RunOutcome, RunStatus, validate_run_outcome
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_PROJECT_ID = "default"
@@ -33,6 +34,11 @@ class AccountDataConflict(Exception):
 
 class StorageLimitExceeded(Exception):
     pass
+
+
+def _run_outcome(result: dict | None, error: str | None) -> RunOutcome:
+    outcome = RunOutcome.failed(error, result=result) if error else RunOutcome.completed(result)
+    return validate_run_outcome(outcome)
 
 
 def account_data_dir() -> Path:
@@ -675,13 +681,14 @@ def claim_calculator_run() -> dict | None:
 
 
 def finish_calculator_run(run_id: str, *, result: dict | None = None, error: str | None = None) -> None:
+    outcome = _run_outcome(result, error)
     with closing(connect()) as db, db:
         db.execute(
             "UPDATE calculator_runs SET status = ?, result = ?, error = ? WHERE id = ?",
             (
-                "failed" if error else "completed",
-                json.dumps(result) if result is not None else None,
-                error,
+                outcome.status.value,
+                json.dumps(outcome.result) if outcome.result is not None else None,
+                outcome.error,
                 run_id,
             ),
         )
@@ -839,11 +846,12 @@ def claim_fep_task() -> dict | None:
 
 
 def finish_fep_task(task_id: str, *, result: dict | None = None, error: str | None = None) -> None:
+    outcome = _run_outcome(result, error)
     with closing(connect()) as db, db:
         db.execute(
             "UPDATE fep_tasks SET status = ?, result = ?, error = ? WHERE id = ?",
-            ("failed" if error else "completed", json.dumps(result) if result is not None else None,
-             error, task_id),
+            (outcome.status.value, json.dumps(outcome.result) if outcome.result is not None else None,
+             outcome.error, task_id),
         )
 
 
@@ -977,13 +985,14 @@ def claim_mep_run() -> dict | None:
 
 
 def finish_mep_run(run_id: str, *, result: dict | None = None, error: str | None = None) -> None:
+    outcome = _run_outcome(result, error)
     with closing(connect()) as db, db:
         db.execute(
             "UPDATE mep_runs SET status = ?, result = ?, error = ? WHERE id = ?",
             (
-                "failed" if error else "completed",
-                json.dumps(result) if result is not None else None,
-                error,
+                outcome.status.value,
+                json.dumps(outcome.result) if outcome.result is not None else None,
+                outcome.error,
                 run_id,
             ),
         )
@@ -1010,13 +1019,14 @@ def claim_md_run() -> dict | None:
 
 
 def finish_md_run(run_id: str, *, result: dict | None = None, error: str | None = None) -> None:
+    outcome = _run_outcome(result, error)
     with closing(connect()) as db, db:
         db.execute(
             "UPDATE md_runs SET status = ?, result = ?, error = ? WHERE id = ?",
             (
-                "failed" if error else "completed",
-                json.dumps(result) if result is not None else None,
-                error,
+                outcome.status.value,
+                json.dumps(outcome.result) if outcome.result is not None else None,
+                outcome.error,
                 run_id,
             ),
         )
@@ -1072,10 +1082,11 @@ def claim_job() -> dict | None:
 
 
 def finish_job(job_id: str, *, result: dict | None = None, error: str | None = None) -> None:
+    outcome = _run_outcome(result, error)
     with closing(connect()) as db, db:
         db.execute(
             "UPDATE jobs SET status = ?, result = ?, error = ? WHERE id = ?",
-            ("failed" if error else "completed", json.dumps(result) if result else None, error, job_id),
+            (outcome.status.value, json.dumps(outcome.result) if outcome.result else None, outcome.error, job_id),
         )
 
 
