@@ -22,6 +22,7 @@ from starlette.background import BackgroundTask
 from app import account_export, jobs
 from app.adapters.keycloak_identity import KeycloakIdentity
 from app.adapters.sqlite_project_repository import SQLiteProjectRepository
+from app.config import RuntimeSettings
 
 ROOT = Path(__file__).resolve().parent.parent
 ORIGIN = "http://127.0.0.1:18764"
@@ -31,7 +32,7 @@ logger = logging.getLogger(__name__)
 
 
 def account_mode() -> bool:
-    enabled = os.environ.get("MDK_LOCAL_ACCOUNT") == "1"
+    enabled = RuntimeSettings.from_environment(ROOT).local_account
     if "MDK_PUBLIC_ORIGIN" in os.environ and not enabled:
         raise RuntimeError("MDK_PUBLIC_ORIGIN requires MDK_LOCAL_ACCOUNT=1.")
     return enabled

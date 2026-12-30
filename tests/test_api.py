@@ -676,6 +676,27 @@ def test_subprocess_execution_adapter(monkeypatch, tmp_path):
     assert callable(adapter.execute)
 
 
+def test_runtime_and_deployment_settings(monkeypatch, tmp_path):
+    from app.config import RuntimeSettings
+    from app.deployment import DeploymentSettings
+
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_ENABLE_FEP", "1")
+    monkeypatch.setenv("MDK_JOB_TIMEOUT_SECONDS", "1800")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path / "var"))
+    monkeypatch.setenv("MDK_ACCOUNT_DATA_DIR", str(tmp_path / "var-account"))
+    settings = RuntimeSettings.from_environment(tmp_path)
+    assert settings.enable_local_jobs is True
+    assert settings.enable_fep is True
+    assert settings.job_timeout_seconds == 1800
+    assert settings.data_dir == (tmp_path / "var").resolve()
+
+    deployment = DeploymentSettings.from_environment()
+    assert deployment.web_service == "mdk-web.service"
+    assert deployment.worker_service == "mdk-worker.service"
+    assert deployment.public_url
+
+
 def test_project_repository_and_identity_adapter(monkeypatch, tmp_path):
     from app.adapters.sqlite_project_repository import SQLiteProjectRepository
     from app.use_cases.projects import list_projects, create_project, get_project, save_project_compounds
