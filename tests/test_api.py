@@ -667,6 +667,15 @@ def test_filesystem_artifact_store(monkeypatch, tmp_path):
     assert store.read_bytes("md", "artifact-test", "trajectory.sdf") == b""
 
 
+def test_subprocess_execution_adapter(monkeypatch, tmp_path):
+    from app.adapters.subprocess_execution import SubprocessExecutionAdapter
+
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    adapter = SubprocessExecutionAdapter()
+    assert hasattr(adapter, "execute")
+    assert callable(adapter.execute)
+
+
 def test_project_repository_and_identity_adapter(monkeypatch, tmp_path):
     from app.adapters.sqlite_project_repository import SQLiteProjectRepository
     from app.use_cases.projects import list_projects, create_project, get_project, save_project_compounds

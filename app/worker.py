@@ -36,12 +36,14 @@ from app.adapters.sqlite_docking_repository import SQLiteDockingRepository
 from app.adapters.docking_executor import RDockDockingExecutor
 from app.adapters.sqlite_fep_repository import SQLiteFEPRepository
 from app.adapters.fep_executor import OpenFEFEPExecutor
+from app.adapters.subprocess_execution import SubprocessExecutionAdapter
 
 mep_repository = SQLiteMEPRepository()
 calculator_repository = SQLiteCalculatorRepository()
 md_repository = SQLiteMDRepository()
 docking_repository = SQLiteDockingRepository()
 fep_repository = SQLiteFEPRepository()
+subprocess_executor = SubprocessExecutionAdapter()
 mep_executor = ASEMEPExecutor()
 calculator_executor = ASECalculatorExecutor()
 md_executor = ASEMDExecutor()
@@ -947,170 +949,28 @@ def positive_resource_limit(name: str) -> int | None:
     return int(value)
 
 
-def apply_job_resource_limits() -> None:
-    cpu_seconds = positive_resource_limit("MDK_JOB_CPU_SECONDS")
-    address_mb = positive_resource_limit("MDK_JOB_MAX_RSS_MB")
-    output_mb = positive_resource_limit("MDK_JOB_MAX_OUTPUT_MB")
-    if cpu_seconds is not None:
-        resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
-    if address_mb is not None:
-        address_bytes = address_mb * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_AS, (address_bytes, address_bytes))
-    if output_mb is not None:
-        output_bytes = output_mb * 1024 * 1024
-        resource.setrlimit(resource.RLIMIT_FSIZE, (output_bytes, output_bytes))
 
 
 def execute_mep_with_timeout(run: dict, workspace: str, timeout: float) -> dict:
-    started_at = time.monotonic()
-    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", dir=jobs.data_dir()) as result_file:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "app.worker", "--execute-job", str(result_file.fileno())],
-            stdin=subprocess.PIPE,
-            text=True,
-            pass_fds=(result_file.fileno(),),
-            start_new_session=True,
-            preexec_fn=apply_job_resource_limits,
-        )
-        try:
-            process.communicate(
-                json.dumps({"mep_run": run, "workspace": workspace}),
-                timeout=timeout,
-            )
-        except BaseException:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
-            raise
-        result_file.seek(0)
-        response = json.load(result_file)
-        if process.returncode != 0:
-            detail = response.get("error", f"MEP subprocess failed (exit {process.returncode}).")
-            tb = response.get("traceback")
-            if tb:
-                detail = f"{detail}\n\nSubprocess traceback:\n{tb}"
-            raise RuntimeError(detail)
-        if not isinstance(response.get("result"), dict):
-            raise RuntimeError("MEP subprocess returned an invalid result.")
-        result = response["result"]
-        result["resource_usage"] = {
-            "elapsed_seconds": round(time.monotonic() - started_at, 3),
-            "timeout_seconds": timeout,
-        }
-        return result
+    return subprocess_executor.execute({"mep_run": run}, workspace, timeout)
 
 
 def execute_fep_with_timeout(task: dict, workspace: str, timeout: float) -> dict:
-    started_at = time.monotonic()
-    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", dir=jobs.data_dir()) as result_file:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "app.worker", "--execute-job", str(result_file.fileno())],
-            stdin=subprocess.PIPE, text=True, pass_fds=(result_file.fileno(),),
-            start_new_session=True, preexec_fn=apply_job_resource_limits,
-        )
-        try:
-            process.communicate(json.dumps({"fep_task": task, "workspace": workspace}), timeout=timeout)
-        except BaseException:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
-            raise
-        result_file.seek(0)
-        try:
-            response = json.load(result_file)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(f"FEP subprocess did not return a result (exit {process.returncode}).") from exc
-        if process.returncode:
-            raise RuntimeError(response.get("error", f"FEP subprocess failed (exit {process.returncode})."))
-        if not isinstance(response.get("result"), dict):
-            raise RuntimeError("FEP subprocess returned an invalid result.")
-        result = response["result"]
-        result["resource_usage"] = {
-            "elapsed_seconds": round(time.monotonic() - started_at, 3),
-            "timeout_seconds": timeout,
-        }
-        return result
+    return subprocess_executor.execute({"fep_task": task}, workspace, timeout)
 
 
 def execute_md_with_timeout(run: dict, workspace: str, timeout: float) -> dict:
-    started_at = time.monotonic()
-    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", dir=jobs.data_dir()) as result_file:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "app.worker", "--execute-job", str(result_file.fileno())],
-            stdin=subprocess.PIPE,
-            text=True,
-            pass_fds=(result_file.fileno(),),
-            start_new_session=True,
-            preexec_fn=apply_job_resource_limits,
-        )
-        try:
-            process.communicate(
-                json.dumps({"md_run": run, "workspace": workspace}),
-                timeout=timeout,
-            )
-        except BaseException:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
-            raise
-        result_file.seek(0)
-        response = json.load(result_file)
-        if process.returncode != 0:
-            raise RuntimeError(response.get("error", f"MD subprocess failed (exit {process.returncode})."))
-        if not isinstance(response.get("result"), dict):
-            raise RuntimeError("MD subprocess returned an invalid result.")
-        result = response["result"]
-        result["resource_usage"] = {
-            "elapsed_seconds": round(time.monotonic() - started_at, 3),
-            "timeout_seconds": timeout,
-        }
-        return result
+    return subprocess_executor.execute({"md_run": run}, workspace, timeout)
 
 
 def execute_with_timeout(job: dict, workspace: str, timeout: float) -> dict:
-    started_at = time.monotonic()
-    with tempfile.TemporaryFile(mode="w+t", encoding="utf-8", dir=jobs.data_dir()) as result_file:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "app.worker", "--execute-job", str(result_file.fileno())],
-            stdin=subprocess.PIPE, text=True, pass_fds=(result_file.fileno(),),
-            start_new_session=True,
-            preexec_fn=apply_job_resource_limits,
-        )
-        try:
-            process.communicate(json.dumps({"job": job, "workspace": workspace}), timeout=timeout)
-        except BaseException:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            process.wait()
-            raise
-        result_file.seek(0)
-        try:
-            response = json.load(result_file)
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(f"Docking subprocess exited without a valid result (exit {process.returncode}).") from exc
-        if not isinstance(response, dict):
-            raise RuntimeError("Docking subprocess returned an invalid result.")
-        if process.returncode != 0:
-            raise RuntimeError(response.get("error", f"Docking subprocess failed (exit {process.returncode})."))
-        if not isinstance(response.get("result"), dict):
-            raise RuntimeError("Docking subprocess returned an invalid result.")
-        result = response["result"]
-        result["resource_usage"] = {
-            "elapsed_seconds": round(time.monotonic() - started_at, 3),
-            "timeout_seconds": timeout,
-            "cpu_seconds_limit": positive_resource_limit("MDK_JOB_CPU_SECONDS"),
-            "address_space_mb_limit": positive_resource_limit("MDK_JOB_MAX_RSS_MB"),
-            "output_mb_limit": positive_resource_limit("MDK_JOB_MAX_OUTPUT_MB"),
-        }
-        return result
+    result = subprocess_executor.execute({"job": job}, workspace, timeout)
+    result["resource_usage"].update({
+        "cpu_seconds_limit": positive_resource_limit("MDK_JOB_CPU_SECONDS"),
+        "address_space_mb_limit": positive_resource_limit("MDK_JOB_MAX_RSS_MB"),
+        "output_mb_limit": positive_resource_limit("MDK_JOB_MAX_OUTPUT_MB"),
+    })
+    return result
 
 
 def main() -> None:
