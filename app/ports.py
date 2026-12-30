@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 from pathlib import Path
+from app.deployment import DeploymentSettings
 
 
 class MEPRunRepository(Protocol):
@@ -140,3 +141,7 @@ class AccountRepository(Protocol):
 
 class AccountExportPort(Protocol):
     def create(self) -> Any: ...
+
+
+class DeploymentPort(Protocol):
+    def deploy(self, settings: "DeploymentSettings") -> None: ...

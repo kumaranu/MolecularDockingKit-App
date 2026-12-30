@@ -760,6 +760,34 @@ def test_runtime_and_deployment_settings(monkeypatch, tmp_path):
     assert deployment.public_url
 
 
+def test_deployment_adapter_forwards_settings(monkeypatch, tmp_path):
+    from app.adapters.local_deployment import LocalDeploymentAdapter
+    from app.deployment import DeploymentSettings
+    from app.use_cases.deployment import deploy
+
+    captured = {}
+
+    def fake_run(command, *, cwd, env, check):
+        captured.update(command=command, cwd=cwd, env=env, check=check)
+
+    monkeypatch.setattr("app.adapters.local_deployment.subprocess.run", fake_run)
+    settings = DeploymentSettings(
+        host="example.com",
+        user="deploy",
+        ssh_key="/tmp/key",
+        app_dir="/srv/app",
+        public_url="https://example.com",
+        web_service="mdk-web.service",
+        worker_service="mdk-worker.service",
+    )
+    deploy(LocalDeploymentAdapter(tmp_path), settings)
+    assert captured["command"] == ["bash", str(tmp_path / "scripts" / "deploy_to_oracle.sh")]
+    assert captured["cwd"] == tmp_path
+    assert captured["env"]["ORACLE_HOST"] == "example.com"
+    assert captured["env"]["ORACLE_APP_DIR"] == "/srv/app"
+    assert captured["check"] is True
+
+
 def test_presentation_schema_module(monkeypatch):
     from app.presentation.schemas import (
         Compound,
