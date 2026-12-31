@@ -1281,7 +1281,7 @@ def test_local_parity_scripts_cover_app_worker_and_account():
     assert "$ROOT[calculators]" in setup
     assert "$ROOT[md]" in setup
     assert ".rdock-env" in setup
-    assert "MDK_LOCAL_ACCOUNT=1" in run
+    assert 'MDK_LOCAL_ACCOUNT:-0' in run
     assert "MDK_ENABLE_LOCAL_JOBS=1" in run
     assert "app.main:app" in run
     assert "app.worker" in run
