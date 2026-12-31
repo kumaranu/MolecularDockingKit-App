@@ -8,6 +8,9 @@ dependencies:
   - openbabel
   - pdbfixer
   - rdkit
+  - xtb=6.7.1
+  - xtb-python=22.1
   - pip
   - pip:
       - "ase-md-workflows @ git+https://github.com/kumaranu/ase-md-workflows.git@749a2b4d1399266afef30ea222f8839593ea18b4"
+      - "pyscf>=2.15,<2.16"

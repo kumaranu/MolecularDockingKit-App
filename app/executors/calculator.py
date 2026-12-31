@@ -1,9 +1,11 @@
 import hashlib
 import json
+import shutil
+import sys
 from dataclasses import fields
 from pathlib import Path
 
-from app import jobs
+from app import calculator_catalog, jobs
 
 
 def _execute_calculator(run: dict) -> dict:
@@ -26,6 +28,14 @@ def _execute_calculator(run: dict) -> dict:
     geometry.write_text(run["geometry_xyz"], encoding="utf-8")
 
     config_values = json.loads(run["config"])
+    if calculator_catalog.hosted_calculators() and (
+        config_values["engine"] not in {"xtb", "pyscf"}
+        or config_values["executable"] != "server-managed"
+        or config_values.get("model_b64")
+        or config_values.get("options")
+        or config_values["nprocs"] != 1
+    ):
+        raise RuntimeError("The queued calculator run is not allowed in hosted mode.")
     model_b64 = config_values.get("model_b64")
     model_path = workdir / (config_values.get("model_filename") or "trusted-model")
     if model_b64:
@@ -35,6 +45,16 @@ def _execute_calculator(run: dict) -> dict:
     allowed = {field.name for field in fields(SinglePointConfig)}
     filtered_options = {key: value for key, value in options.items() if key in allowed}
     engine = config_values["engine"]
+    executable = config_values["executable"]
+    if executable == "server-managed":
+        if engine == "pyscf":
+            executable = sys.executable
+        elif engine == "xtb":
+            executable = shutil.which("xtb")
+            if executable is None:
+                raise RuntimeError("The server-managed xTB executable is unavailable.")
+        else:
+            raise RuntimeError("Unsupported server-managed calculator.")
     model_options = {
         "mace_off": "mace_model_path",
         "mace_mp": "mace_model_path",
@@ -58,7 +78,7 @@ def _execute_calculator(run: dict) -> dict:
         basis=config_values["basis"],
         charge=config_values["charge"],
         multiplicity=config_values["multiplicity"],
-        executable=config_values["executable"],
+        executable=executable,
         nprocs=config_values["nprocs"],
         **filtered_options,
     )

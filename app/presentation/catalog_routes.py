@@ -69,6 +69,8 @@ def catalog_router(root: Path, example_compounds: list[dict]) -> APIRouter:
             xtb_site = os.environ.get("MDK_XTB_PYTHON_SITE")
             if xtb_site:
                 xtb_available = Path(xtb_site).is_dir()
+        if calculator_catalog.hosted_calculators():
+            xtb_available = "xtb" in calculator_catalog.available_engine_ids()
         settings = RuntimeSettings.from_environment(root)
         default_model = settings.mace_model
         return {
@@ -84,6 +86,7 @@ def catalog_router(root: Path, example_compounds: list[dict]) -> APIRouter:
             "mace_available": mace_available,
             "default_mace_model_available": mace_available and default_model.is_file(),
             "xtb_available": xtb_available,
+            "hosted_calculators": calculator_catalog.hosted_calculators(),
         }
 
     @router.get("/calculators")
@@ -109,7 +112,10 @@ def catalog_router(root: Path, example_compounds: list[dict]) -> APIRouter:
         engines = [item for item in catalog if item["id"] in available_ids]
         all_engine_ids = {item["id"] for item in catalog}
         available_ids = {item["id"] for item in engines}
-        experimental_enabled = os.environ.get("MDK_ALLOW_EXPERIMENTAL_CALCULATORS") == "1"
+        experimental_enabled = (
+            os.environ.get("MDK_ALLOW_EXPERIMENTAL_CALCULATORS") == "1"
+            and not calculator_catalog.hosted_calculators()
+        )
         experimental = [
             item for item in catalog
             if item["id"] not in available_ids
@@ -118,6 +124,7 @@ def catalog_router(root: Path, example_compounds: list[dict]) -> APIRouter:
         return {
             "enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
             "available": available,
+            "hosted_calculators": calculator_catalog.hosted_calculators(),
             "engines": engines,
             "experimental_engines": experimental,
             "experimental_enabled": experimental_enabled,

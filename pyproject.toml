@@ -30,6 +30,7 @@ mep = [
 ]
 calculators = [
   "ase-calculator-workflows @ git+https://github.com/kumaranu/ase-calculator-workflows.git@6f63df68c01f5e9b7f33b62293a440ed516c182f",
+  "pyscf>=2.15,<2.16",
 ]
 
 [tool.setuptools]
