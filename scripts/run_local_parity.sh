@@ -14,11 +14,13 @@ if [[ ! -x "$APP_ENV/bin/python" ]]; then
   exit 1
 fi
 
-export MDK_ACCOUNT_SECRET="${MDK_ACCOUNT_SECRET:-$(openssl rand -hex 32)}"
-export MDK_LOCAL_ACCOUNT=1
 export MDK_ENABLE_LOCAL_JOBS=1
 export MDK_JOB_TIMEOUT_SECONDS="${MDK_JOB_TIMEOUT_SECONDS:-1800}"
 export RBT_ROOT="$WORKER_ENV"
+
+if [[ "${MDK_LOCAL_ACCOUNT:-0}" == "1" ]]; then
+  export MDK_ACCOUNT_SECRET="${MDK_ACCOUNT_SECRET:-$(openssl rand -hex 32)}"
+fi
 
 pids=()
 cleanup() {
@@ -29,7 +31,7 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-if [[ -x "$KEYCLOAK" ]]; then
+if [[ "${MDK_LOCAL_ACCOUNT:-0}" == "1" && -x "$KEYCLOAK" ]]; then
   export JAVA_HOME="$KEYCLOAK_DIR/java"
   export KC_BOOTSTRAP_ADMIN_USERNAME="${KC_BOOTSTRAP_ADMIN_USERNAME:-localadmin}"
   export KC_BOOTSTRAP_ADMIN_PASSWORD="${KC_BOOTSTRAP_ADMIN_PASSWORD:-localadmin}"

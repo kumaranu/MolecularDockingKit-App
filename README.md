@@ -82,6 +82,13 @@ For automated local parity with the Oracle app environment:
 ./scripts/run_local_parity.sh
 ```
 
+The default parity run opens the workspace directly without Keycloak or account
+sign-in. To test account mode explicitly, set `MDK_LOCAL_ACCOUNT=1`:
+
+```bash
+MDK_LOCAL_ACCOUNT=1 ./scripts/run_local_parity.sh
+```
+
 The setup creates `.venv-parity` for the app and installs the same `md`,
 `mep`, and `calculators` extras used by deployment. It also creates
 `.rdock-env` and a local Keycloak instance when Conda and curl are available.
