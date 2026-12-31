@@ -15,8 +15,14 @@
       "publicClient": true,
       "standardFlowEnabled": true,
       "directAccessGrantsEnabled": false,
-      "redirectUris": ["http://127.0.0.1:18764/auth/callback"],
-      "webOrigins": ["http://127.0.0.1:18764"],
+      "redirectUris": [
+        "http://127.0.0.1:18764/auth/callback",
+        "http://localhost:18764/auth/callback"
+      ],
+      "webOrigins": [
+        "http://127.0.0.1:18764",
+        "http://localhost:18764"
+      ],
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "http://127.0.0.1:18764/"
