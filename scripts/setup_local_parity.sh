@@ -9,7 +9,30 @@ WORKER_ENV="$ROOT/.rdock-env"
 KEYCLOAK_DIR="$ROOT/var/identity-runtime"
 KEYCLOAK_VERSION="26.8.3"
 
-python3.12 -m venv "$APP_ENV"
+PYTHON=
+for candidate in "$ROOT/.venv/bin/python" python3.12 python3 python; do
+  if [[ -x "$candidate" ]]; then
+    candidate_path="$candidate"
+  elif command -v "$candidate" >/dev/null 2>&1; then
+    candidate_path="$(command -v "$candidate")"
+  else
+    continue
+  fi
+  if "$candidate_path" - <<'PY' >/dev/null 2>&1
+import sys
+raise SystemExit(0 if (3, 10) <= sys.version_info[:2] < (3, 13) else 1)
+PY
+  then
+    PYTHON="$candidate_path"
+    break
+  fi
+done
+if [[ -z "$PYTHON" ]]; then
+  echo "Python 3.10–3.12 is required." >&2
+  exit 1
+fi
+
+"$PYTHON" -m venv "$APP_ENV"
 "$APP_ENV/bin/python" -m pip install --upgrade pip
 "$APP_ENV/bin/python" -m pip install --disable-pip-version-check -e "$ROOT"
 "$APP_ENV/bin/python" -m pip install --disable-pip-version-check -e "$ROOT[test]"
@@ -18,7 +41,11 @@ python3.12 -m venv "$APP_ENV"
 "$APP_ENV/bin/python" -m pip install --disable-pip-version-check -e "$ROOT[md]"
 
 if command -v conda >/dev/null 2>&1; then
-  conda env create -y --prefix "$WORKER_ENV" --file "$ROOT/environment-docking.yml"
+  if [[ -x "$WORKER_ENV/bin/python" ]]; then
+    conda env update --prefix "$WORKER_ENV" --file "$ROOT/environment-docking.yml"
+  else
+    conda env create -y --prefix "$WORKER_ENV" --file "$ROOT/environment-docking.yml"
+  fi
   conda run --no-capture-output --prefix "$WORKER_ENV" python -m pip install --disable-pip-version-check \
     -e "$ROOT[calculators]"
 else
