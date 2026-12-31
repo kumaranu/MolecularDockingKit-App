@@ -721,6 +721,21 @@ def test_layout_prototype_assets_are_available():
         assert f'value="{layout}"' in account_html
     assert '"Choose a target"' in javascript
     assert '"Docking jobs"' in javascript
+    assert 'id="calculator-experimental"' in html
+    assert "Special experimental calculator area" in html
+
+
+def test_calculator_catalog_separates_available_and_experimental_engines(monkeypatch):
+    monkeypatch.setenv("MDK_ALLOW_EXPERIMENTAL_CALCULATORS", "1")
+    response = client.get("/api/calculators")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["experimental_enabled"] is True
+    assert isinstance(data["engines"], list)
+    assert isinstance(data["experimental_engines"], list)
+    available_ids = {item["id"] for item in data["engines"]}
+    experimental_ids = {item["id"] for item in data["experimental_engines"]}
+    assert available_ids.isdisjoint(experimental_ids)
 
 
 def test_catalog_router_preserves_api_paths(monkeypatch):
@@ -1068,19 +1083,19 @@ def test_external_calculator_catalog_and_submission(monkeypatch, tmp_path):
     availability = client.get("/api/calculators")
     assert availability.status_code == 200
     assert availability.json()["available"] is True
-    assert len(availability.json()["engines"]) >= 40
-    xtb = next(engine for engine in availability.json()["engines"] if engine["id"] == "xtb")
-    assert xtb["schema"]["methods"] == ["GFN0-xTB", "GFN1-xTB", "GFN2-xTB", "GFN-FF"]
-    assert xtb["schema"]["bases"] == ["none"]
+    assert len(availability.json()["engines"]) < 40
+    assert availability.json()["experimental_engines"] == []
+    submitted_engine = availability.json()["engines"][0]
+    schema = submitted_engine["schema"]
     mismatch = client.post(
         f"/api/projects/{client.get('/api/projects').json()[0]['id']}/calculator/runs",
         json={
-            "name": "invalid xtb",
+            "name": "invalid method",
             "geometry_xyz": "1\nH\nH 0 0 0\n",
-            "engine": "xtb",
+            "engine": submitted_engine["id"],
             "executable": "/bin/true",
-            "method": "PBE",
-            "basis": "none",
+            "method": "not-a-method",
+            "basis": schema["bases"][0],
             "charge": 0,
             "multiplicity": 1,
             "nprocs": 1,
@@ -1088,17 +1103,17 @@ def test_external_calculator_catalog_and_submission(monkeypatch, tmp_path):
         },
     )
     assert mismatch.status_code == 422
-    assert "GFN0-xTB" in mismatch.json()["detail"]
+    assert "requires method" in mismatch.json()["detail"]
     project = client.get("/api/projects").json()[0]
     submitted = client.post(
         f"/api/projects/{project['id']}/calculator/runs",
         json={
             "name": "water pbe",
             "geometry_xyz": "3\nWater\nO 0 0 0\nH 0 0.757 0.586\nH 0 -0.757 0.586\n",
-            "engine": "orca",
+            "engine": submitted_engine["id"],
             "executable": "/bin/true",
-            "method": "PBE",
-            "basis": "def2-SVP",
+            "method": schema["methods"][0],
+            "basis": schema["bases"][0],
             "charge": 0,
             "multiplicity": 1,
             "nprocs": 1,

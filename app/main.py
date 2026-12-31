@@ -298,6 +298,15 @@ def download_fep_artifact(task_id: str, artifact: str) -> FileResponse:
 @app.post("/api/projects/{project_id}/calculator/runs", status_code=202)
 def submit_calculator_run(project_id: str, request: CalculatorRunRequest) -> dict:
     require_local_jobs()
+    available_engine_ids = set(calculator_catalog.available_engine_ids())
+    if (
+        request.engine not in available_engine_ids
+        and os.environ.get("MDK_ALLOW_EXPERIMENTAL_CALCULATORS") != "1"
+    ):
+        raise HTTPException(
+            422,
+            f"{calculator_catalog.ENGINE_NAMES[request.engine]} is not available in this deployment.",
+        )
     schema = calculator_catalog.SCHEMAS.get(request.engine)
     if schema:
         if request.method not in schema["methods"]:
