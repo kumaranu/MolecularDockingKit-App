@@ -75,6 +75,20 @@ API documentation is available at [localhost:8000/docs](http://127.0.0.1:8000/do
 
 ## Try a personal account locally
 
+For automated local parity with the Oracle app environment:
+
+```bash
+./scripts/setup_local_parity.sh
+./scripts/run_local_parity.sh
+```
+
+The setup creates `.venv-parity` for the app and installs the same `md`,
+`mep`, and `calculators` extras used by deployment. It also creates
+`.rdock-env` and a local Keycloak instance when Conda and curl are available.
+The run script starts Keycloak, the worker, and the app on
+`127.0.0.1:18764`. Both scripts are local convenience automation and may need
+network access for Git extras and Conda packages.
+
 This optional **private multi-account test** uses a local Keycloak server. It is not a
 hosted service and is not suitable for confidential data: email is not verified,
 data is unencrypted, and the development identity server is not production

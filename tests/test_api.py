@@ -1223,6 +1223,24 @@ def test_local_deploy_health_check_accepts_account_required_api():
     assert "import mace_torch" not in text
 
 
+def test_local_parity_scripts_cover_app_worker_and_account():
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    setup = (root / "scripts" / "setup_local_parity.sh").read_text()
+    run = (root / "scripts" / "run_local_parity.sh").read_text()
+    assert ".venv-parity" in setup
+    assert "$ROOT[mep]" in setup
+    assert "$ROOT[calculators]" in setup
+    assert "$ROOT[md]" in setup
+    assert ".rdock-env" in setup
+    assert "MDK_LOCAL_ACCOUNT=1" in run
+    assert "MDK_ENABLE_LOCAL_JOBS=1" in run
+    assert "app.main:app" in run
+    assert "app.worker" in run
+    assert "127.0.0.1:18764" in (root / "README.md").read_text()
+
+
 def test_batch_results_controls_are_present():
     html = client.get("/static/index.html").text
     assert 'id="job-search"' in html
