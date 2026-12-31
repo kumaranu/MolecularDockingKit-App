@@ -218,7 +218,13 @@ async function requestJson(url, options) {
   const response = await fetch(url, options);
   const data = await response.json();
   if (!response.ok) {
-    throw new Error(typeof data.detail === "string" ? data.detail : "Check the submitted data.");
+    if (typeof data.detail === "string") throw new Error(data.detail);
+    if (Array.isArray(data.detail)) {
+      throw new Error(data.detail.map((item) =>
+        typeof item.msg === "string" ? item.msg : "Invalid submitted data."
+      ).join(" "));
+    }
+    throw new Error("Check the submitted data.");
   }
   return data;
 }
@@ -937,7 +943,13 @@ async function submitFepStage(stage) {
 }
 
 function applyCalculatorSchema(engineId) {
-  const engine = (window.calculatorAvailability?.engines || []).find((item) => item.id === engineId);
+  const engines = [
+    ...(window.calculatorAvailability?.engines || []),
+    ...(window.calculatorExperimentalEnabled
+      ? window.calculatorAvailability?.experimental_engines || []
+      : []),
+  ];
+  const engine = engines.find((item) => item.id === engineId);
   const schema = engine?.schema;
   if (!schema) return;
   const method = byId("calculator-method");
@@ -1057,6 +1069,14 @@ async function showCalculatorRun(runId) {
 async function runCalculator() {
   try {
     if (!currentProjectId) throw new Error("Select a project first.");
+    const engineId = byId("calculator-engine").value;
+    const modelEngines = new Set([
+      "mace_off", "mace_mp", "uma", "matgl", "mattersim", "orb", "nequip",
+      "deepmd", "aimnet2", "aceff", "mlip", "lightaimd",
+    ]);
+    if (modelEngines.has(engineId) && !byId("calculator-model").files[0]) {
+      throw new Error("Upload a trusted model/checkpoint for this engine.");
+    }
     const options = {};
     for (const input of byId("calculator-option-fields").querySelectorAll("[data-option-key]")) {
       const key = input.dataset.optionKey;
@@ -1082,8 +1102,8 @@ async function runCalculator() {
       body: JSON.stringify({
         name: byId("calculator-name").value,
         geometry_xyz: byId("calculator-geometry").value,
-        engine: byId("calculator-engine").value,
-        executable: byId("calculator-executable").value,
+        engine: engineId,
+        executable: byId("calculator-executable").value || "python",
         method: byId("calculator-method").value,
         basis: byId("calculator-basis").value,
         charge: Number(byId("calculator-charge").value),
@@ -2483,14 +2503,47 @@ async function initialize() {
     const calculatorAvailability = await requestJson("/api/calculators");
     window.calculatorAvailability = calculatorAvailability;
     const engineSelect = byId("calculator-engine");
-    engineSelect.replaceChildren();
-    for (const engine of calculatorAvailability.engines) {
-      const option = document.createElement("option");
-      option.value = engine.id;
-      option.textContent = engine.name;
-      engineSelect.appendChild(option);
+    const renderCalculatorEngines = () => {
+      engineSelect.replaceChildren();
+      for (const engine of calculatorAvailability.engines) {
+        const option = document.createElement("option");
+        option.value = engine.id;
+        option.textContent = engine.name;
+        engineSelect.appendChild(option);
+      }
+      if (window.calculatorExperimentalEnabled) {
+        const separator = document.createElement("option");
+        separator.disabled = true;
+        separator.textContent = "— Experimental —";
+        engineSelect.appendChild(separator);
+        for (const engine of calculatorAvailability.experimental_engines || []) {
+          const option = document.createElement("option");
+          option.value = engine.id;
+          option.textContent = `${engine.name} (unverified)`;
+          engineSelect.appendChild(option);
+        }
+      }
+      applyCalculatorSchema(engineSelect.value);
+    };
+    window.calculatorExperimentalEnabled = false;
+    renderCalculatorEngines();
+    const experimentalArea = byId("calculator-experimental");
+    const experimentalCheck = byId("calculator-experimental-enabled");
+    if (calculatorAvailability.experimental_enabled) {
+      experimentalArea.hidden = false;
+      byId("calculator-experimental-status").textContent =
+        `${(calculatorAvailability.experimental_engines || []).length} unverified engine(s) available in the experimental area.`;
+      experimentalCheck.checked = false;
+      experimentalCheck.addEventListener("change", () => {
+        window.calculatorExperimentalEnabled = experimentalCheck.checked;
+        renderCalculatorEngines();
+        byId("calculator-experimental-status").textContent = experimentalCheck.checked
+          ? "Experimental engines added. Verify packages, executables, licenses and models before use."
+          : "Experimental engines hidden.";
+      });
+    } else {
+      experimentalArea.hidden = true;
     }
-    applyCalculatorSchema(engineSelect.value);
     calculatorEnabled = calculatorAvailability.enabled;
     byId("calculator-availability").textContent = calculatorEnabled
       ? "Single-point calculators enabled · external engines remain separate"

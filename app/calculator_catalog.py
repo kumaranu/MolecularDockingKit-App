@@ -50,6 +50,51 @@ CALCULATORS = [
 
 ENGINE_NAMES = dict(CALCULATORS)
 SUPPORTED_ENGINES = tuple(ENGINE_NAMES)
+import importlib.util
+import shutil
+
+
+_PACKAGE_CHECKS = {
+    "xtb": ("xtb", "xtb"),
+    "gpaw": ("gpaw", None),
+    "pyscf": ("pyscf", None),
+    "psi4": ("psi4", None),
+    "orca": ("orca", "orca"),
+    "nwchem": ("nwchem", "nwchem"),
+    "cp2k": ("cp2k", "cp2k"),
+    "vasp": ("vasp", "vasp"),
+    "espresso": ("espresso", "pw.x"),
+    "openmm": ("openmm", None),
+    "mace_off": ("mace", None),
+    "mace_mp": ("mace", None),
+    "torchani": ("torchani", None),
+    "chgnet": ("chgnet", None),
+    "matgl": ("matgl", None),
+    "mattersim": ("mattersim", None),
+    "orb": ("orb", None),
+    "nequip": ("nequip", None),
+    "deepmd": ("deepmd", None),
+    "aimnet2": ("aimnet2", None),
+    "aceff": ("aceff", None),
+    "mlip": ("mlip", None),
+    "lightaimd": ("lightaimd", None),
+    "uma": ("uma", None),
+}
+
+
+def available_engine_ids() -> tuple[str, ...]:
+    available = []
+    for engine in SUPPORTED_ENGINES:
+        check = _PACKAGE_CHECKS.get(engine)
+        if check is None:
+            continue
+        module_name, executable = check
+        if importlib.util.find_spec(module_name) is None:
+            continue
+        if executable is not None and shutil.which(executable) is None:
+            continue
+        available.append(engine)
+    return tuple(available)
 
 
 def _schema(methods, bases, options=None, show_charge=True, show_multiplicity=True, show_nprocs=True):

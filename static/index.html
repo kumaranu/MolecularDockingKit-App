@@ -127,6 +127,12 @@ H 0.0 -0.757 0.586
           <label id="calculator-model-label" hidden>Trusted model/checkpoint <input id="calculator-model" type="file"></label>
           <div id="calculator-option-fields" class="calculator-option-fields"></div>
         </div>
+        <details id="calculator-experimental" class="disclosure" hidden>
+          <summary>Special experimental calculator area</summary>
+          <p class="target-intro">These engines are not verified for this deployment. They require matching executables, licenses, models, bases, or environment setup.</p>
+          <label class="checkbox"><input id="calculator-experimental-enabled" type="checkbox"><span>Temporarily add unverified engines to the calculator list</span></label>
+          <p id="calculator-experimental-status" class="target-intro" role="status"></p>
+        </details>
         <div class="analysis-footer"><span id="calculator-availability" class="target-intro">Checking calculator availability…</span><button id="run-calculator" class="secondary-button" type="button" disabled>Run single point →</button></div>
         <div id="calculator-status" role="status" aria-live="polite"></div>
         <div class="section-header nested-disclosure"><div><h3>Calculator runs</h3><p>Engine, settings, energy, metadata, and failure diagnostics.</p></div><button id="refresh-calculator" class="secondary-button" type="button" disabled>Refresh</button></div>

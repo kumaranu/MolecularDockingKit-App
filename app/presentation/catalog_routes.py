@@ -89,24 +89,38 @@ def catalog_router(root: Path, example_compounds: list[dict]) -> APIRouter:
     @router.get("/calculators")
     def calculator_availability() -> dict:
         available = importlib.util.find_spec("ase_calculator_workflows") is not None
+        available_ids = set(calculator_catalog.available_engine_ids())
+
+        catalog = [
+            {
+                "id": engine,
+                "name": name,
+                "schema": calculator_catalog.SCHEMAS.get(engine, {
+                    "methods": ["PBE"],
+                    "bases": ["none"],
+                    "options": [],
+                    "show_charge": True,
+                    "show_multiplicity": True,
+                    "show_nprocs": True,
+                }),
+            }
+            for engine, name in calculator_catalog.CALCULATORS
+        ]
+        engines = [item for item in catalog if item["id"] in available_ids]
+        all_engine_ids = {item["id"] for item in catalog}
+        available_ids = {item["id"] for item in engines}
+        experimental_enabled = os.environ.get("MDK_ALLOW_EXPERIMENTAL_CALCULATORS") == "1"
+        experimental = [
+            item for item in catalog
+            if item["id"] not in available_ids
+            and (experimental_enabled or item["id"] in all_engine_ids)
+        ] if experimental_enabled else []
         return {
             "enabled": os.environ.get("MDK_ENABLE_LOCAL_JOBS") == "1" and available,
             "available": available,
-            "engines": [
-                {
-                    "id": engine,
-                    "name": name,
-                    "schema": calculator_catalog.SCHEMAS.get(engine, {
-                        "methods": ["PBE"],
-                        "bases": ["none"],
-                        "options": [],
-                        "show_charge": True,
-                        "show_multiplicity": True,
-                        "show_nprocs": True,
-                    }),
-                }
-                for engine, name in calculator_catalog.CALCULATORS
-            ],
+            "engines": engines,
+            "experimental_engines": experimental,
+            "experimental_enabled": experimental_enabled,
             "limitations": [
                 "Single-point energies only; these runs do not produce NEB forces.",
                 "External engines require their own executables, licenses, models, bases, or environment.",
