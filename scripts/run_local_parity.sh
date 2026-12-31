@@ -33,7 +33,11 @@ if [[ -x "$KEYCLOAK" ]]; then
   export JAVA_HOME="$KEYCLOAK_DIR/java"
   export KC_BOOTSTRAP_ADMIN_USERNAME="${KC_BOOTSTRAP_ADMIN_USERNAME:-localadmin}"
   export KC_BOOTSTRAP_ADMIN_PASSWORD="${KC_BOOTSTRAP_ADMIN_PASSWORD:-localadmin}"
-  "$KEYCLOAK" start-dev --http-host=127.0.0.1 --http-port=8081 --import-realm &
+  "$KEYCLOAK" start-dev \
+    --http-host=0.0.0.0 \
+    --http-port=8081 \
+    --hostname-strict=false \
+    --import-realm &
   pids+=("$!")
 fi
 
@@ -42,4 +46,4 @@ if [[ -x "$WORKER_ENV/bin/python" ]]; then
   pids+=("$!")
 fi
 
-"$APP_ENV/bin/python" -m uvicorn app.main:app --host 127.0.0.1 --port 18764
+"$APP_ENV/bin/python" -m uvicorn app.main:app --host 0.0.0.0 --port 18764
