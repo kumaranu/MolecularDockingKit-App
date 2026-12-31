@@ -738,6 +738,29 @@ def test_calculator_catalog_separates_available_and_experimental_engines(monkeyp
     assert available_ids.isdisjoint(experimental_ids)
 
 
+def test_model_calculator_requires_uploaded_model(monkeypatch):
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", "/tmp")
+    project = client.get("/api/projects").json()[0]
+    response = client.post(
+        f"/api/projects/{project['id']}/calculator/runs",
+        json={
+            "name": "missing model",
+            "geometry_xyz": "1\nH\nH 0 0 0\n",
+            "engine": "mace_mp",
+            "executable": "python",
+            "method": "MACE-MP",
+            "basis": "none",
+            "charge": 0,
+            "multiplicity": 1,
+            "nprocs": 1,
+            "options": {},
+        },
+    )
+    assert response.status_code == 422
+    assert "requires an uploaded trusted model" in response.json()["detail"]
+
+
 def test_catalog_router_preserves_api_paths(monkeypatch):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
@@ -1087,6 +1110,11 @@ def test_external_calculator_catalog_and_submission(monkeypatch, tmp_path):
     assert availability.json()["experimental_engines"] == []
     submitted_engine = availability.json()["engines"][0]
     schema = submitted_engine["schema"]
+    model_payload = None
+    if submitted_engine["id"] in {"mace_off", "mace_mp", "uma", "matgl", "mattersim",
+                                  "orb", "nequip", "deepmd", "aimnet2", "aceff",
+                                  "mlip", "lightaimd"}:
+        model_payload = "bW9kZWw="
     mismatch = client.post(
         f"/api/projects/{client.get('/api/projects').json()[0]['id']}/calculator/runs",
         json={
@@ -1100,6 +1128,8 @@ def test_external_calculator_catalog_and_submission(monkeypatch, tmp_path):
             "multiplicity": 1,
             "nprocs": 1,
             "options": {},
+            "model_b64": model_payload,
+            "model_filename": "trusted.model" if model_payload else None,
         },
     )
     assert mismatch.status_code == 422
@@ -1118,6 +1148,8 @@ def test_external_calculator_catalog_and_submission(monkeypatch, tmp_path):
             "multiplicity": 1,
             "nprocs": 1,
             "options": {},
+            "model_b64": model_payload,
+            "model_filename": "trusted.model" if model_payload else None,
         },
     )
     assert submitted.status_code == 202

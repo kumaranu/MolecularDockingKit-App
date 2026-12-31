@@ -218,7 +218,13 @@ async function requestJson(url, options) {
   const response = await fetch(url, options);
   const data = await response.json();
   if (!response.ok) {
-    throw new Error(typeof data.detail === "string" ? data.detail : "Check the submitted data.");
+    if (typeof data.detail === "string") throw new Error(data.detail);
+    if (Array.isArray(data.detail)) {
+      throw new Error(data.detail.map((item) =>
+        typeof item.msg === "string" ? item.msg : "Invalid submitted data."
+      ).join(" "));
+    }
+    throw new Error("Check the submitted data.");
   }
   return data;
 }
@@ -1063,6 +1069,14 @@ async function showCalculatorRun(runId) {
 async function runCalculator() {
   try {
     if (!currentProjectId) throw new Error("Select a project first.");
+    const engineId = byId("calculator-engine").value;
+    const modelEngines = new Set([
+      "mace_off", "mace_mp", "uma", "matgl", "mattersim", "orb", "nequip",
+      "deepmd", "aimnet2", "aceff", "mlip", "lightaimd",
+    ]);
+    if (modelEngines.has(engineId) && !byId("calculator-model").files[0]) {
+      throw new Error("Upload a trusted model/checkpoint for this engine.");
+    }
     const options = {};
     for (const input of byId("calculator-option-fields").querySelectorAll("[data-option-key]")) {
       const key = input.dataset.optionKey;
@@ -1088,8 +1102,8 @@ async function runCalculator() {
       body: JSON.stringify({
         name: byId("calculator-name").value,
         geometry_xyz: byId("calculator-geometry").value,
-        engine: byId("calculator-engine").value,
-        executable: byId("calculator-executable").value,
+        engine: engineId,
+        executable: byId("calculator-executable").value || "python",
         method: byId("calculator-method").value,
         basis: byId("calculator-basis").value,
         charge: Number(byId("calculator-charge").value),
