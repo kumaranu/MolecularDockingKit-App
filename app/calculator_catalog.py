@@ -51,8 +51,13 @@ CALCULATORS = [
 ENGINE_NAMES = dict(CALCULATORS)
 SUPPORTED_ENGINES = tuple(ENGINE_NAMES)
 import importlib.util
+import logging
+import os
 import shutil
+import subprocess
+from pathlib import Path
 
+logger = logging.getLogger(__name__)
 
 _PACKAGE_CHECKS = {
     "xtb": ("xtb", "xtb"),
@@ -85,6 +90,10 @@ _PACKAGE_CHECKS = {
 def available_engine_ids() -> tuple[str, ...]:
     available = []
     for engine in SUPPORTED_ENGINES:
+        if hosted_calculators():
+            if engine in {"xtb", "pyscf"} and _hosted_worker_available(engine):
+                available.append(engine)
+            continue
         check = _PACKAGE_CHECKS.get(engine)
         if check is None:
             continue
@@ -95,6 +104,33 @@ def available_engine_ids() -> tuple[str, ...]:
             continue
         available.append(engine)
     return tuple(available)
+
+
+def hosted_calculators() -> bool:
+    return os.environ.get("MDK_HOSTED_CALCULATORS") == "1"
+
+
+def _hosted_worker_available(engine: str) -> bool:
+    worker_bin = Path(__file__).resolve().parent.parent / ".rdock-env" / "bin"
+    python = worker_bin / "python"
+    if not python.is_file() or not os.access(python, os.X_OK):
+        return False
+    if engine == "xtb" and not os.access(worker_bin / "xtb", os.X_OK):
+        return False
+    try:
+        result = subprocess.run(
+            [str(python), "-c", "import importlib.util, sys; sys.exit(importlib.util.find_spec(sys.argv[1]) is None)", engine],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.warning("Could not check hosted %s availability: %s", engine, exc)
+        return False
+    if result.returncode not in (0, 1):
+        logger.warning("Hosted %s availability check failed: %s", engine, result.stderr.strip())
+    return result.returncode == 0
 
 
 def _schema(methods, bases, options=None, show_charge=True, show_multiplicity=True, show_nprocs=True):

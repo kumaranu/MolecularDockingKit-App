@@ -952,6 +952,13 @@ function applyCalculatorSchema(engineId) {
   const engine = engines.find((item) => item.id === engineId);
   const schema = engine?.schema;
   if (!schema) return;
+  const executable = byId("calculator-executable");
+  executable.closest("label").hidden = Boolean(window.calculatorAvailability?.hosted_calculators);
+  if (window.calculatorAvailability?.hosted_calculators) {
+    executable.value = "server-managed";
+    byId("calculator-nprocs").max = "1";
+    byId("calculator-nprocs").value = "1";
+  }
   const method = byId("calculator-method");
   const basis = byId("calculator-basis");
   method.replaceChildren();
@@ -2489,8 +2496,18 @@ async function initialize() {
     const mepResponse = await fetch("/api/mep");
     if (!mepResponse.ok) throw new Error("Could not check TS/MEP availability.");
     const mepAvailability = await mepResponse.json();
+    if (mepAvailability.hosted_calculators) {
+      const select = byId("mep-calculator");
+      for (const option of [...select.options]) {
+        if (option.value !== "emt" && !(option.value === "xtb" && mepAvailability.xtb_available)) {
+          option.remove();
+        }
+      }
+    }
     byId("mep-availability").textContent = mepAvailability.enabled
-      ? `ASE NEB/CI-NEB enabled · MACE ${mepAvailability.default_mace_model_available ? "default model available" : mepAvailability.mace_available ? "available; no default model" : "not installed"} · xTB ${mepAvailability.xtb_available ? "available" : "not installed"}`
+      ? mepAvailability.hosted_calculators
+        ? `ASE NEB/CI-NEB enabled · EMT · xTB ${mepAvailability.xtb_available ? "available" : "not installed"}`
+        : `ASE NEB/CI-NEB enabled · MACE ${mepAvailability.default_mace_model_available ? "default model available" : mepAvailability.mace_available ? "available; no default model" : "not installed"} · xTB ${mepAvailability.xtb_available ? "available" : "not installed"}`
       : mepAvailability.available
         ? "TS/MEP disabled · enable local jobs"
         : "Disabled · install the ase-ts-mep-workflows package";

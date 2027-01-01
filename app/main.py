@@ -298,10 +298,20 @@ def download_fep_artifact(task_id: str, artifact: str) -> FileResponse:
 @app.post("/api/projects/{project_id}/calculator/runs", status_code=202)
 def submit_calculator_run(project_id: str, request: CalculatorRunRequest) -> dict:
     require_local_jobs()
+    if calculator_catalog.hosted_calculators():
+        if request.engine not in {"xtb", "pyscf"} or request.executable != "server-managed":
+            raise HTTPException(422, "This deployment only allows server-managed calculators.")
+        if request.model_b64 or request.options:
+            raise HTTPException(422, "Model uploads and calculator options are not allowed for hosted calculators.")
+        if request.nprocs != 1:
+            raise HTTPException(422, "Hosted calculators are limited to one processor.")
     available_engine_ids = set(calculator_catalog.available_engine_ids())
     if (
         request.engine not in available_engine_ids
-        and os.environ.get("MDK_ALLOW_EXPERIMENTAL_CALCULATORS") != "1"
+        and (
+            calculator_catalog.hosted_calculators()
+            or os.environ.get("MDK_ALLOW_EXPERIMENTAL_CALCULATORS") != "1"
+        )
     ):
         raise HTTPException(
             422,
@@ -393,6 +403,13 @@ def calculator_run_result(run_id: str) -> Response:
 @app.post("/api/projects/{project_id}/mep/runs", status_code=202)
 def submit_mep_run(project_id: str, request: MEPRunRequest) -> dict:
     require_local_jobs()
+    if calculator_catalog.hosted_calculators():
+        if request.calculator not in {"emt", "xtb"}:
+            raise HTTPException(422, "This deployment only allows the EMT and xTB MEP calculators.")
+        if request.model_b64 or request.calculator_executable or request.calculator_options:
+            raise HTTPException(422, "Custom executables, models, and options are not allowed for hosted MEP.")
+        if request.calculator == "xtb" and "xtb" not in calculator_catalog.available_engine_ids():
+            raise HTTPException(422, "xTB is not available in this deployment.")
     model_b64 = None
     if request.model_b64:
         try:

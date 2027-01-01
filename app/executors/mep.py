@@ -5,7 +5,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from app import jobs
+from app import calculator_catalog, jobs
 
 
 def _execute_mep(run: dict) -> dict:
@@ -31,6 +31,13 @@ def _execute_mep(run: dict) -> dict:
 
     config_values = json.loads(run["config"])
     calculator_name = config_values["calculator"]
+    if calculator_catalog.hosted_calculators() and (
+        calculator_name not in {"emt", "xtb"}
+        or config_values.get("model_b64")
+        or config_values.get("calculator_executable")
+        or config_values.get("calculator_options")
+    ):
+        raise RuntimeError("The queued MEP run is not allowed in hosted mode.")
     calculator_metadata = {"calculator": calculator_name}
     if calculator_name == "mace":
         model_b64 = config_values.get("model_b64")

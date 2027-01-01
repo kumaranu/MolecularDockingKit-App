@@ -738,6 +738,101 @@ def test_calculator_catalog_separates_available_and_experimental_engines(monkeyp
     assert available_ids.isdisjoint(experimental_ids)
 
 
+def test_hosted_calculators_reject_unapproved_executables_and_models(monkeypatch, tmp_path):
+    from app import calculator_catalog
+
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_HOSTED_CALCULATORS", "1")
+    monkeypatch.setenv("MDK_ALLOW_EXPERIMENTAL_CALCULATORS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(calculator_catalog, "available_engine_ids", lambda: ("pyscf",))
+    project = client.get("/api/projects").json()[0]
+    url = f"/api/projects/{project['id']}/calculator/runs"
+    payload = {
+        "name": "water",
+        "geometry_xyz": "2\nH2\nH 0 0 0\nH 0 0 0.74\n",
+        "engine": "pyscf",
+        "executable": "server-managed",
+        "method": "HF",
+        "basis": "STO-3G",
+    }
+    assert client.post(url, json={**payload, "executable": "/bin/true"}).status_code == 422
+    assert client.post(url, json={**payload, "model_b64": "bW9kZWw="}).status_code == 422
+    assert client.post(url, json={**payload, "nprocs": 2}).status_code == 422
+    assert client.post(url, json={**payload, "engine": "xtb", "method": "GFN2-xTB", "basis": "none"}).status_code == 422
+    assert client.post(url, json=payload).status_code == 202
+    catalog = client.get("/api/calculators").json()
+    assert catalog["hosted_calculators"] is True
+    assert catalog["experimental_enabled"] is False
+
+
+def test_hosted_catalog_only_lists_installed_approved_engines(monkeypatch):
+    from app import calculator_catalog
+
+    monkeypatch.setenv("MDK_HOSTED_CALCULATORS", "1")
+    monkeypatch.setattr(calculator_catalog, "_hosted_worker_available", lambda engine: engine == "xtb")
+    assert calculator_catalog.available_engine_ids() == ("xtb",)
+
+
+def test_hosted_mep_rejects_custom_calculators_and_models(monkeypatch, tmp_path):
+    monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
+    monkeypatch.setenv("MDK_HOSTED_CALCULATORS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    project = client.get("/api/projects").json()[0]
+    url = f"/api/projects/{project['id']}/mep/runs"
+    payload = {
+        "name": "H2",
+        "reactant_xyz": "2\nH2\nH 0 0 0\nH 0 0 0.74\n",
+        "product_xyz": "2\nH2\nH 0 0 0\nH 0 0 1.2\n",
+        "calculator": "emt",
+    }
+    assert client.post(url, json={**payload, "calculator": "pyscf"}).status_code == 422
+    assert client.post(url, json={**payload, "calculator_executable": "/bin/true"}).status_code == 422
+    assert client.post(url, json={**payload, "model_b64": "bW9kZWw="}).status_code == 422
+    assert client.post(url, json=payload).status_code == 202
+
+
+def test_hosted_worker_runs_server_managed_pyscf(monkeypatch, tmp_path):
+    pytest.importorskip("pyscf")
+    from app.executors.calculator import _execute_calculator
+
+    monkeypatch.setenv("MDK_HOSTED_CALCULATORS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("OMP_NUM_THREADS", "1")
+    run = {
+        "id": "pyscf-smoke",
+        "name": "H2",
+        "geometry_xyz": "2\nH2\nH 0 0 0\nH 0 0 0.74\n",
+        "config": json.dumps({
+            "engine": "pyscf",
+            "executable": "server-managed",
+            "method": "HF",
+            "basis": "STO-3G",
+            "charge": 0,
+            "multiplicity": 1,
+            "nprocs": 1,
+            "options": {},
+        }),
+    }
+    result = _execute_calculator(run)
+    assert result["energy_ev"] == pytest.approx(-30.3885686, abs=1e-4)
+
+
+def test_hosted_worker_rejects_previously_queued_custom_executable(monkeypatch, tmp_path):
+    from app.executors.calculator import _execute_calculator
+
+    monkeypatch.setenv("MDK_HOSTED_CALCULATORS", "1")
+    monkeypatch.setenv("MDK_DATA_DIR", str(tmp_path))
+    run = {
+        "id": "legacy",
+        "name": "H2",
+        "geometry_xyz": "2\nH2\nH 0 0 0\nH 0 0 0.74\n",
+        "config": json.dumps({"engine": "pyscf", "executable": "/bin/true", "nprocs": 1}),
+    }
+    with pytest.raises(RuntimeError, match="not allowed in hosted mode"):
+        _execute_calculator(run)
+
+
 def test_model_calculator_requires_uploaded_model(monkeypatch):
     monkeypatch.setenv("MDK_ENABLE_LOCAL_JOBS", "1")
     monkeypatch.setenv("MDK_DATA_DIR", "/tmp")

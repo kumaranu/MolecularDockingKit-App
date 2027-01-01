@@ -366,6 +366,16 @@ the MACE calculator and optionally upload a replacement model to override the
 server default. Set `MDK_MACE_MODEL` to use another absolute server model path.
 Model loading is not a scientific or security validation.
 
+For a restricted hosted deployment, set `MDK_HOSTED_CALCULATORS=1` in both the
+web and worker services. This limits single-point choices to server-installed
+xTB and PySCF, and MEP choices to EMT and server-installed xTB. Calculator
+executable paths and model uploads are rejected in this mode; local mode keeps
+its existing behavior. Install `xtb` and `xtb-python` in the docking worker
+environment from `environment-docking.yml`, and install the `calculators`
+extra in both environments. PySCF and xTB single-point jobs use one processor.
+These restrictions do not replace worker isolation, resource limits, or other
+production-readiness controls.
+
 The UI provides path-image animation, a relative-energy profile with the
 highest-image marker, and NEB/CI-NEB residual convergence bars. A converged
 highest image is not evidence of a validated transition state, reaction
@@ -562,6 +572,14 @@ The script runs local tests, creates a server backup, preserves account and
 runtime data, restarts the web and worker services, and checks staging health.
 It rolls back source files and restarts services if the remote script exits
 because of an error.
+
+For a restricted hosted deployment, set `ORACLE_INSTALL_HOSTED_CALCULATORS=1`
+to install and verify xTB in the worker. This configures `XTBPATH` on activation
+of the worker environment and checks GFN0 and GFN2 energies and forces. The
+service environment must separately set `MDK_HOSTED_CALCULATORS=1` as described
+above. For a targeted release based on an existing commit, `ORACLE_RELEASE_REF` selects that commit and
+`ORACLE_RELEASE_PATCH` applies an explicit patch to its archive. Set
+`ORACLE_PRESERVE_EXISTING=1` to avoid deleting other deployed files.
 
 From a workstation that already has SSH access to the instance:
 
